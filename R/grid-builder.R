@@ -12,7 +12,7 @@
 #' @param render_mode Character string: \code{"path"} or \code{"typeface"}.
 #'   In typeface mode, glyph records are rendered via \code{glyphGrob}.
 #' @return A \code{grid::gList} of child grobs.
-#' @keywords internal
+#' @noRd
 build_latex_children <- function(layout_df, total_h, depth = 0,
                                  text_gp = NULL,
                                  render_mode = "typeface") {
@@ -122,7 +122,10 @@ build_latex_children <- function(layout_df, total_h, depth = 0,
             col = color[i],
             fontface = .resolve_text_face(layout_df$font_style[i])
           )
-          if (!is.null(text_gp$fontfamily)) tgp$fontfamily <- text_gp$fontfamily
+          fam <- .resolve_text_family(layout_df$font_style[i],
+                                      text_gp$fontfamily,
+                                      layout_df$font_family[i])
+          if (!is.null(fam)) tgp$fontfamily <- fam
           grid::textGrob(
             label = txt,
             x = grid::unit(x[i], "bigpts"),
@@ -135,6 +138,34 @@ build_latex_children <- function(layout_df, total_h, depth = 0,
             name = paste0("text.", i)
           )
         }
+      },
+      "image" = {
+        # The reference is opaque to the engine; decode it here and let
+        # .image_grob() decide what kind of grob the file deserves -- a
+        # true-vector pictureGrob for an SVG, a raster otherwise. The
+        # record carries its top-left corner, so it flips like fill_rect.
+        p <- .image_ref_decode(layout_df$image_ref[i])
+        # y is flipped to grid's y-up, so the rotation sign flips with it,
+        # exactly as for text. A rotated record carries its centre rather
+        # than its top-left corner; .image_grob() reads x/y that way when
+        # angle is non-zero.
+        g <- if (is.null(p)) NULL
+        else .image_grob(p, width[i], height[i],
+                         x = grid::unit(x[i], "bigpts"),
+                         y = grid::unit(total_h - y[i], "bigpts"),
+                         name = paste0("image.", i),
+                         angle = -layout_df$rotation[i])
+        # The box was reserved at parse time, when the file did read. If it
+        # no longer does -- deleted since, or a reader that parsed the header
+        # and then choked on the body -- say so rather than leaving a gap
+        # nothing in the output accounts for.
+        if (is.null(g) && !is.null(p)) {
+          .image_warn_once(paste0("draw\x1f", .image_stamp(p)),
+                           paste0("Cannot draw '", p,
+                                  "' now, though it was readable when the ",
+                                  "layout was measured; leaving it blank."))
+        }
+        g
       },
       NULL  # glyph rows handled in bulk below; everything else → NULL
     )
@@ -165,6 +196,12 @@ build_latex_children <- function(layout_df, total_h, depth = 0,
     }
   }
 
+  # Images go behind everything else. Glyphs are batched into the final
+  # slot, so leaving images in record order would put them *under* the text
+  # in typeface mode and *over* it in path mode -- the same input would
+  # z-order differently in the two render modes.
+  img <- which(type == "image")
+  if (length(img)) parts <- c(parts[img], parts[-img])
   do.call(grid::gList, Filter(Negate(is.null), parts))
 }
 
@@ -176,7 +213,7 @@ build_latex_children <- function(layout_df, total_h, depth = 0,
 #' @param total_h Total height for y-axis flipping.
 #'
 #' @return A \code{grid::pathGrob} or \code{NULL}.
-#' @keywords internal
+#' @noRd
 build_path_grob <- function(path_data, col, idx, total_h) {
   cmds <- path_data$cmd
   coords <- path_data$coords
@@ -261,7 +298,7 @@ build_path_grob <- function(path_data, col, idx, total_h) {
 }
 
 #' Approximate a cubic bezier curve with line segments
-#' @keywords internal
+#' @noRd
 cubic_bezier <- function(x0, y0, x1, y1, x2, y2, x3, y3, n = 16) {
   t <- seq(0, 1, length.out = n)
   mt <- 1 - t
@@ -271,7 +308,7 @@ cubic_bezier <- function(x0, y0, x1, y1, x2, y2, x3, y3, n = 16) {
 }
 
 #' Approximate a quadratic bezier curve with line segments
-#' @keywords internal
+#' @noRd
 quad_bezier <- function(x0, y0, x1, y1, x2, y2, n = 12) {
   t <- seq(0, 1, length.out = n)
   mt <- 1 - t
@@ -287,7 +324,7 @@ quad_bezier <- function(x0, y0, x1, y1, x2, y2, n = 12) {
 #' @param style Integer font style bitmask.
 #' @return Character: \code{"plain"}, \code{"bold"}, \code{"italic"},
 #'   or \code{"bold.italic"}.
-#' @keywords internal
+#' @noRd
 .resolve_text_face <- function(style) {
   if (is.na(style)) return("plain")
   is_bold   <- bitwAnd(style, 2L) != 0L
@@ -296,6 +333,39 @@ quad_bezier <- function(x0, y0, x1, y1, x2, y2, n = 12) {
   else if (is_bold) "bold"
   else if (is_italic) "italic"
   else "plain"
+}
+
+# Which font family a text record should be drawn in. The single place
+# the precedence lives, because the renderer and the *measurer* both ask:
+# measuring in one font and drawing in another puts the glyphs where they
+# do not fit.
+#
+#   \gmfontfamily  >  \texttt / \textsf  >  gp$fontfamily
+#
+# Local beats global. `family` is the name carried by the record, from a
+# CSS font-family; it can say "Georgia", which the font_style bits never
+# can. Those bits still cover \texttt (128) and \textsf (64), which is how
+# markdown's `code` and <code> get monospace -- without this they reported
+# monospace but drew in the body font.
+#
+# There is deliberately no serif case for the bits: \textrm and a plain
+# \text{} both report bit 1, so mapping it would restyle every ordinary
+# run. font-family: serif goes through `family` instead -- and so does
+# \textrm, which names the reserved family below rather than relying on
+# its (indistinguishable) style bit. See src/font_family_atom.h.
+.GM_DEFAULT_FAMILY <- "gridmicrotex.default"
+
+.resolve_text_family <- function(style, default = NULL, family = NULL) {
+  if (!is.null(family) && !is.na(family) && nzchar(family)) {
+    # \textrm: back to the caller's font, overriding any enclosing
+    # \textsf / \texttt rather than inheriting it.
+    if (identical(family, .GM_DEFAULT_FAMILY)) return(default)
+    return(family)
+  }
+  if (is.na(style)) return(default)
+  if (bitwAnd(style, 128L) != 0L) return("mono")
+  if (bitwAnd(style, 64L) != 0L) return("sans")
+  default
 }
 
 # Cache of font file -> glyphFont objects
@@ -308,7 +378,7 @@ quad_bezier <- function(x0, y0, x1, y1, x2, y2, n = 12) {
 #'
 #' @param font_file Absolute path to the OTF/TTF font file.
 #' @return A \code{glyphFont} object.
-#' @keywords internal
+#' @noRd
 .get_glyph_font <- function(font_file) {
   cached <- .glyph_font_cache[[font_file]]
   if (!is.null(cached)) return(cached)
@@ -338,7 +408,7 @@ quad_bezier <- function(x0, y0, x1, y1, x2, y2, n = 12) {
 #' @param font_files Character vector of font file paths.
 #' @param depth Depth below the baseline in bigpts (default 0).
 #' @return A \code{grid::glyphGrob} or \code{NULL}.
-#' @keywords internal
+#' @noRd
 .build_glyph_grob <- function(ids, x, y, sizes, cols, font_files, depth = 0) {
   n <- length(ids)
   if (n == 0) return(NULL)

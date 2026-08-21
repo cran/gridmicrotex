@@ -3,7 +3,10 @@
 #include "microtex.h"
 #include "graphic/graphic.h"
 #include "graphic_recorder.h"
+#include "font_family_atom.h"
 #include "macro/macro.h"
+#include "core/split.h"
+#include "atom/atom_row.h"
 
 using namespace microtex;
 using namespace Rcpp;
@@ -11,6 +14,18 @@ using namespace Rcpp;
 // RAII guard: restores the global render-mode flag on scope exit
 struct RenderModeGuard {
     ~RenderModeGuard() { MicroTeX::setRenderGlyphUsePath(true); }
+};
+
+// RAII guard: the paragraph-shaping modes are globals on the splitter and
+// on RowAtom, so clear them on every exit path -- otherwise one justified
+// call would silently shape every parse that followed it.
+struct LayoutModeGuard {
+    ~LayoutModeGuard() {
+        BoxSplitter::_justify = false;
+        BoxSplitter::_optimalBreak = false;
+        RowAtom::_mergeText = false;
+        RowAtom::_levelled = false;
+    }
 };
 
 // Helper: convert ARGB color to R hex string "#RRGGBB" or "#RRGGBBAA"
@@ -48,7 +63,9 @@ Rcpp::List parse_latex_cpp(std::string tex,
                            std::string math_font = "",
                            std::string main_font = "",
                            bool use_path = true,
-                           std::string tex_style = "") {
+                           std::string tex_style = "",
+                           bool justify = false,
+                           bool optimal_break = false) {
 
     if (!MicroTeX::isInited()) {
         Rcpp::stop("MicroTeX is not initialized. Call microtex_init() first.");
@@ -59,10 +76,24 @@ Rcpp::List parse_latex_cpp(std::string tex,
     // (b) the typeface mode's automatic path-fallback parse doesn't fail
     // with "Command already exists!" when re-processing the same input.
     NewCommandMacro::clearUserMacros();
+    // The \gmfontfamily registry is per-parse too: indices are only
+    // meaningful against the names collected during this parse.
+    clear_font_families();
 
     // Toggle glyph rendering mode (guard restores default on any exit)
     RenderModeGuard render_guard;
     MicroTeX::setRenderGlyphUsePath(use_path);
+
+    // Justification only has an effect when a width is set, since it is
+    // applied to the lines the splitter produces.
+    LayoutModeGuard layout_guard;
+    BoxSplitter::_justify = justify;
+    BoxSplitter::_optimalBreak = optimal_break;
+    // With no width limit the splitter is never called (builder.cpp), so
+    // the spaces a line would break at are free to be folded into the
+    // text run around them -- which is what lets the backend order
+    // right-to-left text correctly and kern across spaces.
+    RowAtom::_mergeText = (max_width <= 0);
 
     // Decode foreground color
     color fg = decodeColor(fg_color);
@@ -134,6 +165,12 @@ Rcpp::List parse_latex_cpp(std::string tex,
     NumericVector rotation_col(n);
     IntegerVector codepoint_col(n);
     CharacterVector font_file_col(n);
+    CharacterVector font_family_col(n, NA_STRING);
+    // Deliberately its own column rather than reusing font_file: that is
+    // documented output of latex_tree() described as an OTF path, and a hex
+    // blob reaching grDevices::glyphFont(file =) would be near-impossible to
+    // trace back. font_family set the precedent for a per-record-type column.
+    CharacterVector image_ref_col(n, NA_STRING);
 
     // Path data stored separately as a list
     Rcpp::List path_list(n);
@@ -144,7 +181,7 @@ Rcpp::List parse_latex_cpp(std::string tex,
         // rx/ry are only meaningful for round-rect records; default NA.
         rx_col[i] = NA_REAL;
         ry_col[i] = NA_REAL;
-        // rotation is only populated for TEXT records today; default 0 (deg).
+        // rotation is populated for TEXT and IMAGE records; default 0 (deg).
         rotation_col[i] = 0;
 
         switch (rec.type) {
@@ -184,6 +221,9 @@ Rcpp::List parse_latex_cpp(std::string tex,
                 lwd_col[i] = NA_REAL;
                 text_col[i] = rec.text;
                 font_style_col[i] = rec.font_style;
+                if (!rec.font_family.empty()) {
+                    font_family_col[i] = rec.font_family;
+                }
                 // radians → degrees (grid textGrob rot= expects degrees, ccw)
                 rotation_col[i] = rec.rotation * (180.0 / 3.14159265358979323846);
                 codepoint_col[i] = NA_INTEGER;
@@ -285,6 +325,28 @@ Rcpp::List parse_latex_cpp(std::string tex,
                 font_file_col[i] = NA_STRING;
                 break;
             }
+            case DrawRecord::IMAGE:
+                type_col[i] = "image";
+                x_col[i] = rec.x;
+                y_col[i] = rec.y;
+                glyph_col[i] = NA_INTEGER;
+                font_size_col[i] = NA_REAL;
+                color_col[i] = color_to_hex(rec.col);
+                x2_col[i] = NA_REAL;
+                y2_col[i] = NA_REAL;
+                w_col[i] = rec.width;
+                h_col[i] = rec.height;
+                lwd_col[i] = NA_REAL;
+                text_col[i] = NA_STRING;
+                font_style_col[i] = NA_INTEGER;
+                codepoint_col[i] = NA_INTEGER;
+                font_file_col[i] = NA_STRING;
+                image_ref_col[i] = rec.image_ref;
+                // Non-zero under \rotatebox, and then x/y is the box's
+                // CENTRE rather than its top-left corner -- see recordImage.
+                rotation_col[i] = rec.rotation * (180.0 / 3.14159265358979323846);
+                path_list[i] = R_NilValue;
+                break;
             case DrawRecord::ROUND_RECT:
             case DrawRecord::FILL_ROUND_RECT:
                 type_col[i] = (rec.type == DrawRecord::FILL_ROUND_RECT)
@@ -349,7 +411,9 @@ Rcpp::List parse_latex_cpp(std::string tex,
         Named("rotation") = rotation_col,
         Named("path") = path_list,
         Named("codepoint") = codepoint_col,
-        Named("font_file") = font_file_col
+        Named("font_file") = font_file_col,
+        Named("font_family") = font_family_col,
+        Named("image_ref") = image_ref_col
     );
     result.attr("class") = "data.frame";
     if (n > 0) {
