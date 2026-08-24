@@ -3,7 +3,7 @@ knitr::opts_chunk$set(
   collapse = TRUE,
   comment = "#>",
   dpi = 300,
-  dev = "ragg_png"
+  dev = "png"
 )
 
 ## ----basic, fig.height=1, fig.width=2.4, out.width="45%"----------------------
@@ -11,15 +11,14 @@ library(gridmicrotex)
 library(grid)
 
 grid.newpage()
-grid.latex(r"($\frac{\textcolor{red}{-b} \pm \sqrt{b^2 - 4ac}}{2a}$)",
-           gp = gpar(fontsize = 24))
+grid.latex(r"($\frac{\textcolor{red}{-b} \pm \sqrt{b^2 - 4ac}}{2a}$)")
 
 ## ----modes, fig.height=1.2, fig.width=3.2, out.width="45%"--------------------
 grid.newpage()
 grid.latex(r"(Famous: $E = mc^2$)",
-           x = 0.05, y = 0.7, hjust = 0, gp = gpar(fontsize = 22))
+           x = 0.05, y = 0.7, hjust = 0, )
 grid.latex(r"(\text{Famous: } E = mc^2)", input_mode = "math",
-           x = 0.05, y = 0.3, hjust = 0, gp = gpar(fontsize = 22))
+           x = 0.05, y = 0.3, hjust = 0, )
 
 ## ----showcase-table, fig.height = 3, fig.width = 8, out.width="70%"-----------
 grid.newpage()
@@ -42,7 +41,7 @@ grid.latex(r"(
   \multicolumn{4}{|c|}{\text{Table Foot}}\\
   \hline
 \end{array}
-)", gp = gpar(fontsize = 22))
+)", )
 
 ## ----showcase-equation, fig.height = 9, fig.width = 9, out.width="70%"--------
 grid.newpage()
@@ -88,23 +87,23 @@ grid.latex(r"(
   \end{split}\\
   \rotatebox{30}{\sum_{n=1}^{+\infty}}\quad\mbox{Mirror rorriM}\reflectbox{\mbox{Mirror rorriM}}
 \end{array}
-)", gp = gpar(fontsize = 22), render_mode = "path")
+)", render_mode = "path")
 
-## ----baseline-align, fig.height=0.8, fig.width=4.5, out.width="60%"-----------
+## ----baseline-align, fig.height=1.1, fig.width=6, out.width="70%"-------------
 grid.newpage()
 y <- 0.5
 grid.segments(unit(0, "npc"), unit(y, "npc"),
               unit(1, "npc"), unit(y, "npc"), gp = gpar(col = "grey80"))
-grid.text("if ", x = 0.10, y = y, just = c(0, 0.5), gp = gpar(fontsize = 16))
+grid.text("if ", x = 0.10, y = y, just = c(0, 0.5), gp = gpar(fontsize = 20))
 grid.latex(r"($x \geq \sqrt{2\pi}$)",
            x = 0.22, y = y, hjust = "left", vjust = "baseline",
-           gp = gpar(fontsize = 16))
+           gp = gpar(fontsize = 20))
 grid.text(", then proceed.", x = 0.62, y = y, just = c(0, 0.5),
-          gp = gpar(fontsize = 16))
+          gp = gpar(fontsize = 20))
 
 ## ----mark, fig.height=2.4, fig.width=5, out.width="70%"-----------------------
 g <- latex_grob(r"($a^2 + b\mark{term}^2 \mark{equals}= c^2$)",
-                x = 0.5, y = 0.4, gp = gpar(fontsize = 28))
+                x = 0.5, y = 0.4)
 grid.newpage()
 grid.draw(g)
 
@@ -115,7 +114,7 @@ grid.segments(mk_eq$x, mk_eq$y + unit(15, "mm"),
               arrow = arrow(length = unit(2, "mm"), type = "closed"),
               gp = gpar(col = "red"))
 grid.text("equals", x = mk_eq$x, y = mk_eq$y + unit(18, "mm"),
-          gp = gpar(col = "red", fontsize = 11))
+          gp = gpar(col = "red"))
 
 # The b^2 term, from below -- the mark sits at the end of the term,
 # including the superscript's smaller scale.
@@ -126,7 +125,7 @@ grid.segments(mk_bsq$x - unit(6, "mm"), mk_bsq$y - unit(15, "mm"),
               gp = gpar(col = "blue"))
 grid.text("b² term", x = mk_bsq$x - unit(7, "mm"),
           y = mk_bsq$y - unit(18, "mm"), just = "right",
-          gp = gpar(col = "blue", fontsize = 11))
+          gp = gpar(col = "blue"))
 
 ## ----style-options, fig.height=1.9, fig.width=6.5, out.width="100%"-----------
 sum_expr <- r"(\sum_{i=1}^{n} \frac{x_i}{n})"
@@ -153,13 +152,13 @@ grid.newpage()
 pushViewport(viewport(layout = grid.layout(2, 1)))
 pushViewport(viewport(layout.pos.row = 1))
 grid.text("ragged (default)", x = 0.02, y = 0.98, hjust = 0, vjust = 1,
-          gp = gpar(fontsize = 8, col = "grey40"))
+          gp = gpar(col = "grey40"))
 grid.latex(prose, x = 0.02, y = 0.78, hjust = 0, vjust = 1,
            max_width = 3.6 * 72, gp = gpar(fontsize = 11))
 popViewport()
 pushViewport(viewport(layout.pos.row = 2))
 grid.text("justified + optimal", x = 0.02, y = 0.98, hjust = 0, vjust = 1,
-          gp = gpar(fontsize = 8, col = "grey40"))
+          gp = gpar(col = "grey40"))
 grid.latex(prose, x = 0.02, y = 0.78, hjust = 0, vjust = 1,
            max_width = 3.6 * 72, justify = TRUE, line_break = "optimal",
            gp = gpar(fontsize = 11))
@@ -174,14 +173,14 @@ dev.off()
 
 grid.newpage()
 grid.latex(sprintf(r"(\text{before }\includegraphics[width=1in]{%s}\text{ after})", fig),
-           input_mode = "math", gp = gpar(fontsize = 16))
+           input_mode = "math", gp = gpar(fontsize = 20))
 
-## ----img-raise, fig.height = 1.2, fig.width = 4.5, out.width = "70%"----------
+## ----img-raise, fig.height = 1.5, fig.width = 4.5, out.width = "70%"----------
 icon <- sprintf(r"(\includegraphics[width=14bp]{%s})", fig)
 grid.newpage()
 grid.latex(sprintf(r"(\text{baseline }%s\text{, raised }\raisebox{4bp}{%s})",
                    icon, icon),
-           input_mode = "math", gp = gpar(fontsize = 18))
+           input_mode = "math", gp = gpar(fontsize = 20))
 
 ## ----img-caption, fig.height = 1.4, fig.width = 3, out.width = "45%"----------
 logo <- system.file("img", "Rlogo.png", package = "png")
@@ -194,29 +193,24 @@ grid.latex(sprintf(r"(\begin{array}{c}
 ## ----fonts-list---------------------------------------------------------------
 available_math_fonts()
 
-## ----fonts, fig.height=1.1, fig.width=3.4, out.width="60%"--------------------
+## ----fonts, fig.height=1.5, fig.width=3.4, out.width="60%"--------------------
 formula <- r"(Theorem: $\int_0^1 f(x)\,dx \geq 0$)"
 
 grid.newpage()
 pushViewport(viewport(layout = grid.layout(2, 1)))
 pushViewport(viewport(layout.pos.row = 1))
-grid.latex(formula, gp = gpar(fontsize = 15, fontfamily = "sans"))
+grid.latex(formula, gp = gpar(fontfamily = "sans"))
 upViewport()
 pushViewport(viewport(layout.pos.row = 2))
 grid.latex(formula, math_font = "stix",
-           gp = gpar(fontsize = 15, fontfamily = "serif"))
+           gp = gpar(fontfamily = "serif"))
 upViewport(2)
 
-## ----cjk, fig.height=0.8, fig.width=5, out.width="55%"------------------------
-grid.newpage()
-grid.latex(r"(如果 $x > 0$ 则 $y = x^2$)",
-           gp = gpar(fontsize = 24, fontfamily = "sans"))
-
-## ----gmfontfamily, fig.height=0.5, fig.width=4.5, out.width="85%"-------------
+## ----gmfontfamily, fig.height=0.8, fig.width=4.5, out.width="85%", dev = "ragg_png", dev.args = list()----
 grid.newpage()
 grid.latex(
   r"(\textsf{sans \textrm{body} sans} \quad \gmfontfamily{mono}{mono})",
-  gp = gpar(fontsize = 16, fontfamily = "serif")
+  gp = gpar(fontfamily = "serif")
 )
 
 ## ----dims---------------------------------------------------------------------
@@ -232,7 +226,7 @@ define_macro("RR", r"(\mathbb{R})")
 define_macro("eps", r"(\varepsilon)")
 
 grid.newpage()
-grid.latex(r"(\forall \eps > 0, \eps \in \RR)", gp = gpar(fontsize = 24))
+grid.latex(r"(\forall \eps > 0, \eps \in \RR)")
 
 clear_macros()
 
@@ -240,8 +234,7 @@ clear_macros()
 grid.newpage()
 grid.latex(
   r"(\def\norm#1{\left\lVert #1 \right\rVert}
-      \norm{\vec{v}} = \sqrt{\langle \vec{v}, \vec{v} \rangle})",
-  gp = gpar(fontsize = 24)
+      \norm{\vec{v}} = \sqrt{\langle \vec{v}, \vec{v} \rangle})"
 )
 
 ## ----cache, eval=FALSE--------------------------------------------------------
@@ -251,7 +244,7 @@ grid.latex(
 
 ## ----debug, fig.height=1, fig.width=3, out.width="60%"------------------------
 grid.newpage()
-grid.latex(r"($x^{2} + y_{i}$)", gp = gpar(fontsize = 30), debug = TRUE)
+grid.latex(r"($x^{2} + y_{i}$)", debug = TRUE)
 
 ## ----lists, fig.height=1.4, fig.width=3, out.width="45%"----------------------
 grid.newpage()

@@ -1,6 +1,6 @@
 Package: gridmicrotex
 Title: Native 'LaTeX' Math Rendering for Grid Graphics
-Version: 0.1.0
+Version: 0.1.1
 Authors@R: c(
     person("Alim", "Dayim", role = c("aut", "cre"),
            email = "ad938@cam.ac.uk",
@@ -33,11 +33,11 @@ URL: https://github.com/adayim/gridmicrotex,
 BugReports: https://github.com/adayim/gridmicrotex/issues
 RoxygenNote: 7.3.3
 NeedsCompilation: yes
-Packaged: 2026-08-20 09:05:14 UTC; alim
+Packaged: 2026-08-23 23:52:23 UTC; alim
 Author: Alim Dayim [aut, cre] (ORCID: <https://orcid.org/0000-0001-9998-7463>),
   Nano Michael [cph] (Author of included 'MicroTeX' library),
   Bundled math font authors [cph] (See inst/COPYRIGHTS for the full list
     of authors of the bundled math fonts.)
 Maintainer: Alim Dayim <ad938@cam.ac.uk>
 Repository: CRAN
-Date/Publication: 2026-08-21 14:10:17 UTC
+Date/Publication: 2026-08-24 07:30:20 UTC
