@@ -85,6 +85,9 @@ private:
   sptr<Atom> _base;
   Dimen _width, _height;
   bool _keepAspectRatio;
+  // kableExtra's scale_down, \resizebox{\ifdim\width>\linewidth\linewidth\else\width\fi}{!}: the
+  // line width, but only if the box is wider than it.
+  bool _atMost = false;
 
 public:
   ResizeAtom() = delete;
@@ -101,6 +104,11 @@ public:
     _keepAspectRatio = keepAspectRatio;
     _width = Units::getDimen(ws);
     _height = Units::getDimen(hs);
+    // The box's own width, \width, in a TeX conditional: not a length.
+    if (ws.find("\\width") != std::string::npos) {
+      _atMost = ws.find("\\ifdim") != std::string::npos;
+      _width = _atMost ? Dimen{1.f, UnitType::tw} : Dimen{};
+    }
   }
 
   AtomType leftType() const override { return _base->leftType(); }
@@ -153,6 +161,19 @@ public:
   sptr<Box> createBox(Env& env) override;
 };
 
+/** ulem's \uline and \sout: a rule under its text or through it, which
+ *  breaks across lines with the text (RuleDecorBox). */
+class RuleDecorAtom : public Atom {
+private:
+  sptr<Atom> _base;
+  bool _under;
+
+public:
+  RuleDecorAtom(const sptr<Atom>& base, bool under) : _base(base), _under(under) {}
+
+  sptr<Box> createBox(Env& env) override;
+};
+
 /**
  * An atom representing another atom vertically centered with respect to
  * the math axis
@@ -162,6 +183,21 @@ public:
   VCenterAtom() = delete;
 
   explicit VCenterAtom(const sptr<Atom>& a) : WrapAtom(a) {}
+
+  sptr<Box> createBox(Env& env) override;
+};
+
+/** TeX's \mathchoice: one of four, by the style it is set in. */
+class MathChoiceAtom : public Atom {
+private:
+  sptr<Atom> _choice[4];
+
+public:
+  MathChoiceAtom() = delete;
+
+  MathChoiceAtom(const sptr<Atom>& display, const sptr<Atom>& text, const sptr<Atom>& script,
+                 const sptr<Atom>& scriptScript)
+      : _choice{display, text, script, scriptScript} {}
 
   sptr<Box> createBox(Env& env) override;
 };
@@ -186,7 +222,7 @@ private:
   int _cancelType;
 
 public:
-  enum CancelType { SLASH, BACKSLASH, CROSS, HORIZONTAL };
+  enum CancelType { SLASH, BACKSLASH, CROSS, HORIZONTAL, ARROW };
 
   CancelAtom() = delete;
 

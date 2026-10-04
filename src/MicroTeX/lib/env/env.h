@@ -27,6 +27,10 @@ private:
   FontStyle _textFontStyle = FontStyle::none;
   FontStyle _mathFontStyle = FontStyle::none;
 
+  /** The family index (font_family_atom.h) of the body, sans and typewriter
+   *  fonts a document names; 0 for none. */
+  int _fontRoles[3] = {0, 0, 0};
+
   void addFontStyle(FontStyle style, FontStyle& target);
 
   void removeFontStyle(FontStyle style, FontStyle& target);
@@ -91,6 +95,12 @@ public:
 
   /** The font style to display text */
   inline FontStyle textFontStyle() const { return _textFontStyle; }
+
+  /** The family index text of a role takes when it names none of its own:
+   *  0 the body, 1 sans, 2 typewriter. */
+  inline int fontRole(int role) const { return _fontRoles[role]; }
+
+  inline void setFontRole(int role, int index) { _fontRoles[role] = index; }
 
   /** The last used font's id, or the math font's id if no font was used */
   inline i32 lastFontId() const {
@@ -202,17 +212,35 @@ public:
   }
 
   /**
+   * Do something with the given text width (in font units), as a column or
+   * a minipage narrower than the page sets its content. This will reset the
+   * width after function #f return.
+   */
+  template <typename F>
+  auto withTextWidth(float width, F&& f) -> decltype(f(*this)) {
+    const float oldWidth = _textWidth;
+    _textWidth = width;
+    auto result = f(*this);
+    _textWidth = oldWidth;
+    return result;
+  }
+
+  /**
    * Do something with given FontStyle. This will reset the FontStyle after function #f
    * return.
    */
   template <typename F>
   auto withFontStyle(const FontStyle style, bool isMathMode, F&& f) -> decltype(f(*this)) {
-    auto oldStyle = isMathMode ? _mathFontStyle : _textFontStyle;
     auto& target = isMathMode ? _mathFontStyle : _textFontStyle;
+    // Put back on every way out: the lowering carries on past a command
+    // that throws, and a style left set would reach everything after it.
+    struct Restore {
+      FontStyle& target;
+      FontStyle old;
+      ~Restore() { target = old; }
+    } restore{target, target};
     target = style;
-    auto result = f(*this);
-    target = oldStyle;
-    return result;
+    return f(*this);
   }
 };
 

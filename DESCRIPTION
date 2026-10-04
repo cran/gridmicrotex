@@ -1,6 +1,6 @@
 Package: gridmicrotex
 Title: Native 'LaTeX' Math Rendering for Grid Graphics
-Version: 0.1.1
+Version: 0.2.0
 Authors@R: c(
     person("Alim", "Dayim", role = c("aut", "cre"),
            email = "ad938@cam.ac.uk",
@@ -21,8 +21,8 @@ SystemRequirements: C++17, FreeType (>= 2.9), pkg-config, FriBidi
         (optional)
 Depends: R (>= 4.2.0)
 LinkingTo: Rcpp, systemfonts
-Imports: commonmark, grDevices, grid, Rcpp, systemfonts, tools, utils,
-        xml2
+Imports: commonmark, grDevices, grid, Rcpp, systemfonts (>= 1.2.0),
+        tools, utils, xml2
 Suggests: ggplot2 (>= 4.0.0), grImport2, jpeg, knitr, png, ragg,
         rmarkdown, rsvg, S7, svglite, testthat (>= 3.0.0), textshaping,
         vdiffr
@@ -33,11 +33,11 @@ URL: https://github.com/adayim/gridmicrotex,
 BugReports: https://github.com/adayim/gridmicrotex/issues
 RoxygenNote: 7.3.3
 NeedsCompilation: yes
-Packaged: 2026-08-23 23:52:23 UTC; alim
+Packaged: 2026-10-04 18:35:30 UTC; alim
 Author: Alim Dayim [aut, cre] (ORCID: <https://orcid.org/0000-0001-9998-7463>),
   Nano Michael [cph] (Author of included 'MicroTeX' library),
   Bundled math font authors [cph] (See inst/COPYRIGHTS for the full list
     of authors of the bundled math fonts.)
 Maintainer: Alim Dayim <ad938@cam.ac.uk>
 Repository: CRAN
-Date/Publication: 2026-08-24 07:30:20 UTC
+Date/Publication: 2026-10-04 23:00:28 UTC

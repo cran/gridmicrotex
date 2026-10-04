@@ -26,7 +26,7 @@ grid.markdown(
   x = 0.02, y = 0.9, hjust = 0, vjust = 1, gp = gpar(fontsize = 13)
 )
 
-## ----block, fig.height = 4, fig.width = 4.6, out.width = "80%"----------------
+## ----block, fig.height = 3.6, fig.width = 4.6, out.width = "80%"--------------
 md <- r"(
 # Model summary
 
@@ -83,7 +83,6 @@ grid.draw(markdown_box_grob(
 ))
 
 ## ----image, fig.height = 1.8, fig.width = 4, out.width = "70%"----------------
-# Any .png / .jpeg path works; this one ships with the png package.
 img <- system.file("img", "Rlogo.png", package = "png")
 
 md <- sprintf("
@@ -126,10 +125,6 @@ grid.draw(markdown_box_grob(
 #   blockquote = md_style(color = "grey40",
 #                         border_left = "3px solid steelblue")
 # )
-
-## ----style-preset, eval = FALSE-----------------------------------------------
-# markdown_style("github", h1 = md_style(color = "firebrick"))
-# file.show(system.file("css", "github.css", package = "gridmicrotex"))
 
 ## ----style-div, fig.height = 1, fig.width = 5, out.width = "85%"--------------
 doc <- '
@@ -185,24 +180,6 @@ grid.draw(markdown_box_grob(
   paste0("Compare the two fits.\n\n", tbl, "\n\nThe quadratic wins."),
   width = unit(4.6, "in"), padding = unit(10, "pt"),
   style = "math { color: #1F3864; font-size: 1.1rem }",
-  gp = gpar(fontsize = 13)
-))
-
-## ----degrade, fig.height = 1.5, fig.width = 4.4, out.width = "80%"------------
-doc <- r"(A [link](https://example.org) keeps its text, an
-![inline diagram](missing.png) becomes its alt text, and an
-<unknown>unknown tag</unknown> keeps its content.
-
-Footnotes[^1] land at the foot.
-
-<table><tr><td>an HTML table is dropped</td></tr></table>
-
-[^1]: Like this one.)"
-
-grid.newpage()
-grid.draw(markdown_box_grob(
-  doc,
-  width = unit(4.4, "in"), padding = unit(8, "pt"),
   gp = gpar(fontsize = 13)
 ))
 

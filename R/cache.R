@@ -5,8 +5,11 @@
 .latex_cache$hits <- 0L
 .latex_cache$misses <- 0L
 
-.cache_get <- function(key) {
-  if (!nzchar(key) || is.null(.latex_cache$entries[[key]])) {
+# `valid`: a check an entry must still pass, or it is a miss -- a layout
+# whose image file has changed since.
+.cache_get <- function(key, valid = NULL) {
+  if (!nzchar(key) || is.null(.latex_cache$entries[[key]]) ||
+      (!is.null(valid) && !valid(.latex_cache$entries[[key]]))) {
     .latex_cache$misses <- .latex_cache$misses + 1L
     return(NULL)
   }
@@ -30,42 +33,34 @@
 }
 
 
-#' Set the maximum number of entries kept in the LaTeX layout cache
+#' Layout cache
 #'
-#' The cache stores parsed layout information for recently rendered
-#' LaTeX expressions, keyed by the expression and relevant rendering
-#' parameters (font, size, macros, etc.). This speeds up repeated
-#' rendering of the same expressions, especially in loops or
-#' interactive sessions. The default limit is 512 entries, which
-#' should be sufficient for most use cases. When the limit is
-#' exceeded, the least recently used entries are automatically
-#' evicted.
+#' Recently drawn expressions are cached, so drawing the same one again is
+#' fast. `latex_cache_limit()` sets how many are kept (512 by default),
+#' `latex_cache_clear()` empties the cache, and `latex_cache_info()`
+#' reports on it.
 #'
-#' @param n Non-negative integer cache capacity. Default is 512. Set
-#'   to \code{0} to disable caching.
-#' @return
-#' \itemize{
-#'   \item \code{latex_cache_limit}: Invisibly returns the previous limit.
-#'   \item \code{latex_cache_clear}: Invisibly returns \code{NULL}.
-#'   \item \code{latex_cache_info}: A list with elements \code{size}
-#'     (entries currently stored), \code{max_size}, \code{hits}, and
-#'     \code{misses}.
-#' }
+#' @param n Number of entries to keep. `0` turns the cache off.
+#' @return `latex_cache_limit()` returns the previous limit and
+#'   `latex_cache_clear()` returns `NULL`, both invisibly.
+#'   `latex_cache_info()` returns a list with `size`, `max_size`, `hits`
+#'   and `misses`.
 #' @seealso \code{\link{latex_grob}}, \code{\link{latex_options}}
 #' @export
 #'
 #' @examples
 #' \donttest{
 #'   latex_cache_limit(256)
-#'   grid.latex("e^{i\\pi} + 1 = 0")
+#'   grid.latex("$e^{i\\pi} + 1 = 0$")
 #'   latex_cache_info()
 #'   latex_cache_clear()
 #' }
 latex_cache_limit <- function(n = 512L) {
-  n <- as.integer(n)
-  if (is.na(n) || n < 0L) {
+  if (!is.numeric(n) || length(n) != 1L || is.na(n) || n < 0 ||
+      n != trunc(n) || n > .Machine$integer.max) {
     stop("n must be a non-negative integer.", call. = FALSE)
   }
+  n <- as.integer(n)
   old <- .latex_cache$max_size
   .latex_cache$max_size <- n
   if (n == 0L) latex_cache_clear()
@@ -112,10 +107,16 @@ latex_cache_info <- function() {
 # this in the key, a layout measured on the screen device was reused
 # verbatim by a later ggsave(), placing text using the wrong widths.
 #
+# The resolution is part of it too: one png() measured a phrase at 175bp
+# at 72dpi and 174bp at 300, so the name alone let a layout measured at one
+# resolution be reused at another.
+#
 # With no device open the measurer opens a pdf(NULL) of its own, so that
 # is the device the measurements will come from.
 .cache_device <- function() {
-  if (grDevices::dev.cur() == 1L) "pdf" else names(grDevices::dev.cur())
+  if (grDevices::dev.cur() == 1L) return("pdf@72")
+  dpi <- grDevices::dev.size("px")[1] / grDevices::dev.size("in")[1]
+  sprintf("%s@%.0f", names(grDevices::dev.cur()), dpi)
 }
 
 # Cache key for a parse_latex_cpp call. Concatenation is fine because the
@@ -127,15 +128,56 @@ latex_cache_info <- function() {
 .parse_cache_key <- function(tex, text_size, line_space, fg_color, max_width,
                              math_font, main_font, text_family, use_path,
                              tex_style, justify, optimal_break,
-                             device = "") {
+                             device = "", input_mode = "math") {
   paste(
     tex, "|", text_size, "|", line_space, "|", fg_color, "|",
     max_width, "|", math_font, "|", main_font, "|", text_family, "|",
     as.integer(use_path), "|", tex_style, "|", as.integer(justify),
-    "|", as.integer(optimal_break),
+    "|", as.integer(optimal_break), "|", input_mode,
     "|", device,
+    # define_macro() macros are expanded in C++, so a layout depends on them
+    # without `tex` showing it.
+    "|", persistent_macro_generation_cpp(),
+    # So are the fonts: one loaded since changes what a name draws and
+    # measures as, and the sans and mono roles change \textsf and \texttt.
+    "|", .font_generation(), "/", .opt("sans_font"), "/", .opt("mono_font"),
     sep = ""
   )
+}
+
+# Equation numbers across the pieces of one document. A markdown box is laid
+# out a block at a time and each block is parsed on its own, but its displays
+# are numbered as one document's: the count goes on from block to block and
+# a \eqref may name a label in a later one. While a block is parsed,
+# `.numbering$ctx` holds where it starts counting and every label the
+# blocks define (.md_number_blocks()); NULL elsewhere, where an input starts
+# at (1) and knows only its own labels.
+.numbering <- new.env(parent = emptyenv())
+.numbering$ctx <- NULL
+
+.with_numbering <- function(ctx, expr) {
+  if (is.null(ctx)) return(expr)
+  old <- .numbering$ctx
+  .numbering$ctx <- ctx
+  on.exit(.numbering$ctx <- old, add = TRUE)
+  expr
+}
+
+# Where `tex` ends counting equations and the labels there are by then, read
+# from a parse started in `state`: list(start, labels).
+#
+# The parse is cached like any other, so it is measured as one with these
+# arguments would be (the default text font, and the roles); and it is quiet,
+# since the parse that draws the block reports what is wrong with it.
+.numbering_scan <- function(tex, state) {
+  register_text_measurer(.make_text_measurer(grid::gpar(), .font_roles()))
+  on.exit(clear_text_measurer(), add = TRUE)
+  layout <- suppressWarnings(.with_numbering(state, .parse_latex_cached(
+    tex = tex, text_size = 20, line_space = 10, fg_color = "#000000",
+    max_width = 0, math_font = "", main_font = "", use_path = TRUE,
+    input_mode = "document")))
+  list(start = attr(layout, "eq_end") %||% state$start,
+       labels = attr(layout, "labels") %||% state$labels)
 }
 
 # Cached wrapper around parse_latex_cpp. Same signature plus `text_family`
@@ -143,19 +185,60 @@ latex_cache_info <- function() {
 .parse_latex_cached <- function(tex, text_size, line_space, fg_color,
                                 max_width, math_font, main_font, use_path,
                                 tex_style = "", text_family = "",
-                                justify = FALSE, optimal_break = FALSE) {
+                                justify = FALSE, optimal_break = FALSE,
+                                input_mode = "math") {
+  # One figure that cannot be drawn -- a PDF, say, as most papers' are --
+  # must not cost a whole document: it warns and draws the file's name.
+  # A label, where the figure is the point, still stops, markdown's too
+  # (.images_strict()). Which of the two is part of the key: a layout with
+  # a file's name in place of its figure must not answer for a parse that
+  # would have stopped.
+  lenient <- !.image_state$strict ||
+    (identical(input_mode, "document") && !isTRUE(.image_state$label))
+  # Where it starts counting equations and what labels it knows: not in
+  # `tex`, but in what it draws.
+  ctx <- .numbering$ctx
+  eq_start <- as.integer(ctx$start %||% 0L)
+  labels <- ctx$labels %||% character(0)
+  numbered <- if (is.null(ctx)) "" else
+    paste0("+eq", eq_start, ":", paste(names(labels), labels, sep = "=",
+                                       collapse = ";"))
   key <- .parse_cache_key(tex, text_size, line_space, fg_color, max_width,
                           math_font, main_font, text_family, use_path,
                           tex_style, justify, optimal_break,
-                          device = .cache_device())
-  hit <- .cache_get(key)
+                          device = .cache_device(),
+                          input_mode = paste0(input_mode,
+                                              if (lenient) "+lenient", numbered))
+  hit <- .cache_get(key, valid = .images_current)
   if (!is.null(hit)) return(hit)
-  layout <- parse_latex_cpp(
+  # Measuring needs a device. With none open, one pdf(NULL) serves the
+  # whole parse, where the measurer would open and close its own for every
+  # word it measured; a cache hit needs none at all. The key above names
+  # it "pdf@72" (.cache_device()).
+  if (grDevices::dev.cur() == 1L) {
+    grDevices::pdf(NULL)
+    on.exit(grDevices::dev.off(), add = TRUE)
+  }
+  # The parser asks R for each image as it meets one (.image_resolver()),
+  # and the files it read ride along with the layout: the key is the
+  # source, which says nothing of an image edited since.
+  used <- new.env(parent = emptyenv())
+  register_image_resolver(.image_resolver(text_size, max_width, used))
+  on.exit(clear_image_resolver(), add = TRUE)
+  # And the fonts a document names (R/font-spec.R).
+  register_font_resolver(.font_resolver())
+  on.exit(clear_font_resolver(), add = TRUE)
+  parse <- function() parse_latex_cpp(
     tex = tex, text_size = text_size, line_space = line_space,
     fg_color = fg_color, max_width = max_width, math_font = math_font,
     main_font = main_font, use_path = use_path, tex_style = tex_style,
-    justify = justify, optimal_break = optimal_break
+    justify = justify, optimal_break = optimal_break, input_mode = input_mode,
+    eq_start = eq_start,
+    label_keys = if (length(labels)) names(labels),
+    label_values = if (length(labels)) unname(labels)
   )
+  layout <- if (lenient) .images_lenient(parse()) else parse()
+  if (length(used$stamps)) attr(layout, "images") <- used$stamps
   .cache_put(key, layout)
   layout
 }

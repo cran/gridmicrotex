@@ -11,176 +11,106 @@ download](https://cranlogs.r-pkg.org/badges/grand-total/gridmicrotex)](https://c
 [![codecov](https://codecov.io/gh/adayim/gridmicrotex/branch/main/graph/badge.svg?token=mzvaYDMPNc)](https://app.codecov.io/gh/adayim/gridmicrotex)
 <!-- badges: end -->
 
-Render LaTeX math expressions — and markdown containing them — as native
-R **grid** graphics objects, with no external LaTeX installation
-required.
+LaTeX math and markdown for R graphics: grid, base plots and ggplot2. No
+LaTeX installation needed. Built on the
+[MicroTeX](https://github.com/NanoMichael/MicroTeX) layout engine.
 
-gridmicrotex embeds the
-[MicroTeX](https://github.com/NanoMichael/MicroTeX) C++ layout engine to
-parse LaTeX, compute the full box model, and produce
-resolution-independent vector output (paths, lines, rectangles) that
-works on any R graphics device.
-
-## Disclaimer
-
-**A note on development**: This package was developed as a proof of
-concept for AI-assisted package creation. I designed the architecture
-and specification, and the core C++ integration (via
-[MicroTeX](https://github.com/NanoMichael/MicroTeX)) was largely
-facilitated by AI, with my review and oversight of the design and final
-outputs. I am sharing it because it works, and I hope that others will
-find it useful. Contributions, bug reports and improvements from the
-community are very welcome.
+Everything on [KaTeX’s list of supported
+functions](https://katex.org/docs/supported) is drawn, and more: amsmath
+and mathtools environments, equation numbers, tables from `kable()` and
+gt, `tikz-cd` diagrams, `\ce{}` chemistry, and a subset of siunitx.
 
 ## Installation
 
-Install the development version from GitHub:
-
 ``` r
+install.packages("gridmicrotex")
+
+# Development version
 # install.packages("devtools")
 devtools::install_github("adayim/gridmicrotex")
 ```
 
-## Examples
+## grid
 
 ``` r
 library(gridmicrotex)
 library(grid)
 
 grid.newpage()
-grid.latex("x = \\frac{\\textcolor{red}{-b} \\pm \\sqrt{b^{2} - 4ac}}{2a}", 
-           gp = grid::gpar(fontsize = 30))
+grid.latex(r"($x = \frac{\textcolor{red}{-b} \pm \sqrt{b^2 - 4ac}}{2a}$)",
+           gp = gpar(fontsize = 30))
 ```
 
-<img src="man/figures/README-example-basic-1.png" alt="" width="50%" />
+<img src="man/figures/README-example-basic-1.png" alt="" width="55%" />
 
-By default, the input is treated as LaTeX math mode (“mixed” mode),
-which wraps non-math text in `\text{}` and preserves math expressions
-as-is. Use `$...$` or `\\(...\\)` delimiters to render math. The
-`"x = "` in the equation above treated as text. Use
-`input_mode = "math"` to treat the whole string as math mode and render
-text with `\\text{}`. You can change this with global option
-`latex_options(input_mode = "math")`.
+Text and math mix as in LaTeX, with math between `$...$`. Use
+`input_mode = "math"` for a bare formula, or `input_mode = "document"`
+for paragraphs, headings and displayed equations. `latex_grob()` returns
+the grob instead of drawing it.
 
-### Composing with other grobs
-
-The grob can be placed alongside other grid objects:
+## Base graphics
 
 ``` r
-latex_options(input_mode = "math")
-g <- latex_grob("\\frac{a}{b}", gp = grid::gpar(fontsize = 30))
-grid.newpage()
-# A blue box behind the formula
-grid.rect(
-  x = 0.5, y = 0.5,
-  width = grobWidth(g) + unit(10, "bigpts"),
-  height = grobHeight(g) + unit(10, "bigpts"),
-  gp = gpar(fill = "#e8f0fe", col = "#4285f4", lwd = 2)
-)
+latex_options(device_math = TRUE)
 
-# The formula itself
-grid.draw(g)
+plot(1:10, (1:10)^2,
+     main = r"(Slope $\hat{\beta}_1 = \sum_{i=1}^{n} x_i^2$)",
+     xlab = "Cost $5-$10 per unit",   # no math, drawn as written
+     ylab = r"($\frac{y}{2}$)")
+text(3, 80, r"($\int_0^\infty e^{-x^2}\,dx$)", col = "steelblue")
 ```
 
-<img src="man/figures/README-example-compose-1.png" alt="" width="30%" />
+<img src="man/figures/README-example-base-1.png" alt="" width="80%" />
 
-### Multiple expressions
+With `device_math = TRUE`, any label containing math is typeset: titles,
+axis labels, `text()`, `legend()`, and labels in lattice and ggplot2
+plots too.
 
-``` r
-exprs <- c(
-  "E = mc^{2}",
-  "e^{i\\pi} + 1 = 0",
-  "\\nabla \\times \\vec{E} = -\\frac{\\partial \\vec{B}}{\\partial t}",
-  "\\binom{n}{k} = \\frac{n!}{k!(n-k)!}"
-)
-
-grid.newpage()
-for (i in seq_along(exprs)) {
-  grid.latex(
-    exprs[i],
-    x = unit(0.5, "npc"),
-    y = unit(1 - i / (length(exprs) + 1), "npc"),
-    gp = grid::gpar(fontsize = 28)
-  )
-}
-```
-
-<img src="man/figures/README-example-multiple-1.png" alt="" width="40%" />
-
-### Mixed text and math
-
-You can use `r"()"` raw strings to write LaTeX with regular newlines and
-quotes without escaping. Use `\text{}` to embed regular text within math
-expressions:
-
-``` r
-grid.newpage()
-grid.latex(
-  r"(f(x) = \begin{cases} x^2 & \text{if } x \geq 0 \\ -x & \text{otherwise} \end{cases})",
-  gp = grid::gpar(fontsize = 26)
-)
-```
-
-<img src="man/figures/README-example-mixed-definition-1.png" alt="" width="50%" />
-
-## Markdown
-
-`grid.markdown()` renders markdown, with `$math$` inline. Unlike the
-other markdown-in-grid packages, the maths is real LaTeX rather than
-plotmath:
-
-``` r
-grid.newpage()
-grid.markdown(
-  "The **fitted** slope is $\\hat{\\beta}_1 = 0.42$ (*p* < 0.001).",
-  x = 0.02, hjust = 0, gp = gpar(fontsize = 20)
-)
-```
-
-<img src="man/figures/README-example-markdown-1.png" alt="" width="70%" />
-
-Colour, font and size come from inline HTML, as they must: markdown
-itself defines no syntax for them.
-
-``` r
-grid.newpage()
-grid.markdown(
-  paste0('Set in <span style="font-family:serif">serif</span>, ',
-         'H<sub>0</sub> <u>rejected</u> at ',
-         '<span style="color:#B22222">5%</span>.'),
-  x = 0.02, hjust = 0, gp = gpar(fontsize = 20)
-)
-```
-
-<img src="man/figures/README-example-markdown-html-1.png" alt="" width="70%" />
-
-`markdown_box_grob()` lays out a whole document — headings, lists,
-quotes, code, tables and images — as a stack of grobs. See
-`vignette("markdown")`.
-
-## ggplot2 integration
-
-Use `geom_latex()` to place LaTeX labels at data coordinates, and
-`element_latex()` for LaTeX-rendered axis titles:
+## ggplot2
 
 ``` r
 library(ggplot2)
-# Add a LaTeX table as an annotation
-tab_str <- r"(\begin{tabular}{c|c} \text{A} & B^2 \\ \hline 1 & \cellcolor{#00bde5}2 \\ 3 & 4 \end{tabular})"
 
+tab <- r"(\begin{tabular}{c|c} A & $B^2$ \\ \hline 1 & \cellcolor{#00bde5}2 \\ 3 & 4 \end{tabular})"
 df <- data.frame(x = 1:3, y = 1:3,
-                 eq = c("x^2", "\\frac{a}{b}", "\\sum_{i=1}^n x_i"))
-ggplot(df, aes(x, y, label = eq)) + 
+                 eq = c("$x^2$", r"($\frac{a}{b}$)", r"($\sum_{i=1}^n x_i$)"))
+
+ggplot(df, aes(x, y, label = eq)) +
   geom_latex() +
-  annotate("latex", x = 1, y = 2.7, label = tab_str, size = 12) +
-  labs(x = "$\\beta_1 \\cdot x + \\beta_0$") +
+  annotate("latex", x = 1.15, y = 2.7, label = tab, size = 12) +
+  labs(x = r"($\beta_1 \cdot x + \beta_0$)") +
   theme(axis.title.x = element_latex())
 ```
 
 <img src="man/figures/README-example-ggplot2-geom-1.png" alt="" width="80%" />
 
-ggplot2 is a soft dependency — the core functions work without it. See
-`vignette("ggplot2-integration")` for more examples.
+## Markdown
+
+``` r
+grid.newpage()
+grid.markdown(r"(The **fitted** slope is $\hat{\beta}_1 = 0.42$ (*p* < 0.001).)",
+              x = 0.02, hjust = 0, gp = gpar(fontsize = 20))
+```
+
+<img src="man/figures/README-example-markdown-1.png" alt="" width="70%" />
+
+`markdown_box_grob()` lays out whole documents: headings, lists, code,
+tables and images. `geom_markdown()` and `element_markdown()` bring
+markdown labels to ggplot2.
+
+## Fonts and devices
+
+Lete Sans Math (the default) and STIX Two Math (`math_font = "stix"`)
+are included. `load_font()` names a font file or an installed family, to
+use in `gp`, in `latex_options()` and in the LaTeX itself
+(`\setmainfont`, `\fontspec`, …); text in it is drawn from the file on
+every device.
+
+If the default device on Windows or macOS warns `font family not found`,
+use [ragg](https://CRAN.R-project.org/package=ragg),
+[svglite](https://CRAN.R-project.org/package=svglite) or `cairo_pdf()`
+(in knitr: `knitr::opts_chunk$set(dev = "ragg_png")`), or set
+`render_mode = "path"` to draw glyphs as outlines.
 
 ## Comparison
 
@@ -195,57 +125,23 @@ ggplot2 is a soft dependency — the core functions work without it. See
 | `marquee`        |       No        |         Yes         |     None      |   Yes    |
 | **gridmicrotex** |     **No**      |       **Yes**       |   **Broad**   | **Yes**  |
 
-## How it works
+## Learn more
 
-1.  Your LaTeX string is parsed by MicroTeX’s C++ engine into a TeX box
-    model
-2.  A custom `Graphics2D` recorder captures every draw operation (glyph
-    paths, lines, rectangles) with exact coordinates
-3.  The layout crosses the C++/R boundary as a data frame
-4.  R converts each record into native grid primitives (`pathGrob`,
-    `segmentsGrob`, `rectGrob`)
-5.  The result is a `gTree` that renders on any device at any resolution
+- [Getting
+  started](https://adayim.github.io/gridmicrotex/articles/getting-started.html)
+- [Base R
+  graphics](https://adayim.github.io/gridmicrotex/articles/base-graphics.html)
+- [ggplot2](https://adayim.github.io/gridmicrotex/articles/ggplot2-integration.html)
+- [Markdown](https://adayim.github.io/gridmicrotex/articles/markdown.html)
+- [Documents](https://adayim.github.io/gridmicrotex/articles/documents.html)
 
-By default, math glyphs are rendered in typeface mode as native text
-using the selected math font, which keeps PDF/SVG output selectable and
-searchable on devices with font embedding support.
+## Disclaimer
 
-When `render_mode = "path"` is used (or when automatic fallback is
-triggered on unsupported devices), glyphs are drawn as filled vector
-paths for consistent rendering everywhere.
-
-Make sure to use `ragg::agg_png()`, `svglite::svglite()` or
-`grDevices::cairo_pdf()` for best results, as some older devices may not
-support the full range of path operations.
-
-## Graphics backend
-
-The default graphics device on Windows (`windows()`) and macOS
-(`quartz()`) may not find the bundled math fonts, producing warnings
-like:
-
-    font family not found in Windows font database
-
-To avoid this, switch to a modern graphics backend that uses
-[systemfonts](https://CRAN.R-project.org/package=systemfonts) for font
-resolution:
-
-``` r
-# For knitr / R Markdown — add to your setup chunk:
-knitr::opts_chunk$set(dev = "ragg_png")
-
-# For interactive use:
-options(device = function(...) ragg::agg_png(tempfile(fileext = ".png"), ...))
-```
-
-Recommended backends:
-
-| Backend | Format | Package |
-|:---|:---|:---|
-| `ragg::agg_png()` | PNG | [ragg](https://CRAN.R-project.org/package=ragg) |
-| `svglite::svglite()` | SVG | [svglite](https://CRAN.R-project.org/package=svglite) |
-| `grDevices::cairo_pdf()` | PDF | Base R (Cairo build) |
-
-Alternatively, use `render_mode = "path"` to bypass font lookup entirely
-— glyphs are drawn as vector paths, which works on all devices but
-produces non-selectable text in PDF/SVG.
+**A note on development**: This package was developed as a proof of
+concept for AI-assisted package creation. I designed the architecture
+and specification, and the core C++ integration (via
+[MicroTeX](https://github.com/NanoMichael/MicroTeX)) was largely
+facilitated by AI, with my review and oversight of the design and final
+outputs. I am sharing it because it works, and I hope that others will
+find it useful. Contributions, bug reports and improvements from the
+community are very welcome.

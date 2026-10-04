@@ -2,82 +2,75 @@
 % Please edit documentation in R/latex-tree.R
 \name{latex_tree}
 \alias{latex_tree}
-\title{Inspect the parsed layout of a LaTeX expression}
+\title{The layout of a LaTeX expression}
 \usage{
 latex_tree(
   tex,
   math_font = "",
   max_width = 0,
   tex_style = "",
-  input_mode = c("mixed", "math"),
+  input_mode = c("mixed", "math", "document"),
   render_mode = c("typeface", "path"),
+  justify = FALSE,
+  line_break = c("greedy", "optimal"),
   gp = grid::gpar()
 )
 }
 \arguments{
-\item{tex}{Character string of LaTeX math code.}
+\item{tex}{LaTeX, as a character string.}
 
-\item{math_font}{Name of the math font to use (e.g., \code{"stix"}).
-Use \code{""} (default) for Lete Sans Math, which pairs with R's
-default sans-serif text font.
-See \code{\link{available_math_fonts}} for loaded fonts.}
+\item{math_font}{Math font: \code{"lete"} (Lete Sans Math, the default),
+\code{"stix"} (STIX Two Math), or one added with \code{\link[=load_font]{load_font()}}. See
+\code{\link[=available_fonts]{available_fonts()}}. A font that is not loaded, or has no math table, is
+an error.}
 
-\item{max_width}{Numeric maximum width in big points for automatic
-line wrapping.  Use \code{0} (default) for no wrapping.}
+\item{max_width}{Width in big points (1/72 inch) at which lines wrap.
+\code{0}, the default, does not wrap.}
 
-\item{tex_style}{Character: TeX style override. One of \code{""}
-(default; let the parser decide), \code{"display"}, \code{"text"},
-\code{"script"}, or \code{"scriptscript"}. See
-\code{\link{latex_grob}} for the semantics of each value.}
+\item{tex_style}{Force a TeX style: \code{"display"}, \code{"text"}, \code{"script"}
+or \code{"scriptscript"}. \code{""}, the default, follows the delimiters. See
+Details.}
 
-\item{input_mode}{How \code{tex} is interpreted before being parsed.
-\code{"mixed"} (default) wraps the input in \code{\\text{...}} so the
-string reads as ordinary text and \code{$...$} (or \code{\\(...\\)})
-opens math mode, matching document-level LaTeX semantics. Useful for
-labels that arrive from external sources mixing prose and math without
-explicit \code{\\text{}} markers. \code{"math"} is the classic
-MicroTeX behaviour --- the whole string is treated as math, so unwrapped
-prose renders as spaced math italics. The default can be changed globally via
-\code{\link{latex_options}(input_mode = "math")}. See \code{\link{latex_wrap}}
-for details on the wrapping process.}
+\item{input_mode}{How \code{tex} is read:
+\itemize{
+\item \code{"mixed"} (default): text, with math between \verb{$...$} or \verb{\\(...\\)}.
+A newline starts a new line.
+\item \code{"math"}: everything is math; write text in \verb{\\text\{\}}.
+\item \code{"document"}: a LaTeX document body, with paragraphs, numbered
+headings and displayed equations. Use it with \code{max_width}.
+}}
 
-\item{render_mode}{Character string: \code{"typeface"} (default) renders
-glyphs as native text using the math font, producing
-selectable/accessible text in PDF and SVG output.
-Bundled math fonts and any registered via \code{\link{load_math_font}}
-are read directly from their OTF files --- no system-wide font
-install is required.
-Falls back to path mode automatically on devices that lack the
-R \eqn{\geq} 4.3 glyph engine (e.g., the base \code{pdf()} device).
-For selectable PDF output, prefer \code{\link[grDevices]{cairo_pdf}}.
-\code{"path"} renders math symbols as filled vector paths (works on
-all devices but text is not selectable in PDF/SVG).}
+\item{render_mode}{\code{"typeface"} (default) draws glyphs as text, which
+can be selected in PDF and SVG output. It needs a device such as
+ragg, svglite or \code{\link[grDevices:cairo]{grDevices::cairo_pdf()}}, and falls back to
+\code{"path"} on others, such as \code{pdf()}. \code{"path"} draws glyphs as
+outlines, which works on every device.}
 
-\item{gp}{Graphical parameters (see \code{\link[grid]{gpar}}).
-Common entries: \code{col} (formula foreground), \code{fontfamily}
-(text font), \code{fontsize} / \code{cex}
-(formula size), and \code{lineheight} (multi-line spacing). See
-\code{\link{latex_grob}} for how each of these flows through
-MicroTeX.}
+\item{justify}{If \code{TRUE}, wrapped lines are stretched to fill
+\code{max_width}, except the last. Needs \code{max_width}.}
+
+\item{line_break}{\code{"greedy"} (default) fills one line at a time.
+\code{"optimal"} chooses the breaks for the whole paragraph. Needs
+\code{max_width}.}
+
+\item{gp}{Graphical parameters from \code{\link[grid:gpar]{grid::gpar()}}: \code{col},
+\code{fontfamily}, \code{fontsize}, \code{cex} and \code{lineheight}. See Details.}
 }
 \value{
-A list with class \code{"latex_tree"} containing:
-\describe{
-\item{\code{records}}{Data frame of draw records (one row per
-glyph, path, line, rect, or text block). Columns include
-\code{type}, \code{x}, \code{y}, \code{glyph}, \code{font_size},
-\code{color}, \code{text}, \code{codepoint}, \code{font_file}.}
-\item{\code{bbox}}{Named numeric vector with \code{width},
-\code{height}, \code{depth}, \code{baseline} (all in big points).}
-\item{\code{tex}}{The (macro-expanded) input string.}
-\item{\code{render_mode}}{Rendering mode used for the layout.}
+A list of class \code{"latex_tree"}:
+\itemize{
+\item \code{records}: a data frame with one row per drawn element, with
+columns such as \code{type}, \code{x}, \code{y}, \code{glyph}, \code{font_size}, \code{color} and
+\code{text}.
+\item \code{bbox}: \code{width}, \code{height}, \code{depth} and \code{baseline}, in big points.
+\item \code{tex}: the input.
+\item \code{render_mode}: the render mode used.
 }
 }
 \description{
-Returns the raw draw-record table produced by MicroTeX's layout pass
-together with the bounding-box metadata. Useful for debugging
-alignment issues, building custom grobs on top of the layout, or
-counting glyphs/paths/rules in a formula.
+Returns what a formula is drawn from: one row per glyph, line, rectangle
+or run of text, with its position. Useful for checking alignment or
+building your own grobs.
 }
 \examples{
 \donttest{

@@ -3,7 +3,7 @@
 \name{latex_options}
 \alias{latex_options}
 \alias{reset_latex_options}
-\title{Set or query package-wide LaTeX rendering defaults}
+\title{Set or show default rendering options}
 \usage{
 latex_options(
   math_font = NULL,
@@ -12,80 +12,90 @@ latex_options(
   input_mode = NULL,
   justify = NULL,
   line_break = NULL,
-  markdown_style = NULL
+  markdown_style = NULL,
+  device_math = NULL,
+  main_font = NULL,
+  sans_font = NULL,
+  mono_font = NULL
 )
 
 reset_latex_options()
 }
 \arguments{
-\item{math_font}{Math font name or alias (see
-\code{\link{available_math_fonts}}).}
+\item{math_font}{Math font: a loaded font with a math table; see
+\code{\link[=available_fonts]{available_fonts()}}.}
 
-\item{render_mode}{Either \code{"typeface"} or \code{"path"}.}
+\item{render_mode}{\code{"typeface"} or \code{"path"}; see \code{\link[=latex_grob]{latex_grob()}}.}
 
-\item{tex_style}{TeX style override. One of \code{""} (let the parser
-decide), \code{"display"}, \code{"text"}, \code{"script"}, or
-\code{"scriptscript"}. \code{"display"} forces large operators with
-limits placed over/under, useful for inline labels that should still
-look like display equations.}
+\item{tex_style}{\code{""}, \code{"display"}, \code{"text"}, \code{"script"} or
+\code{"scriptscript"}; see \code{\link[=latex_grob]{latex_grob()}}.}
 
-\item{input_mode}{How the input string is interpreted before being
-handed to MicroTeX. \code{"mixed"} (default) wraps the string in
-\code{\\text{...}} so it reads as ordinary text, with \code{$...$}
-(and \code{\\(...\\)}) opening math mode --- the document-level
-LaTeX convention. Useful when consuming labels from other packages
-that mix prose and math without explicit \code{\\text{}} markers.
-\code{"math"} treats the whole string as math --- the classic
-MicroTeX behaviour, where letters render as math italics and
-unwrapped prose looks wrong.}
+\item{input_mode}{\code{"mixed"}, \code{"math"} or \code{"document"}; see
+\code{\link[=latex_grob]{latex_grob()}}.}
 
-\item{justify}{Logical. When \code{TRUE}, wrapped text is stretched at
-its interword spaces so every line but the last fills
-\code{max_width} exactly. Has no effect without \code{max_width},
-since it acts on the lines the wrapper produces. \code{FALSE}
-(default) leaves the right edge ragged, matching R's own text
-drawing. In a narrow column, justifying alone opens noticeably wide
-word spaces; mark the words that may break with \code{\\-}.}
+\item{justify}{If \code{TRUE}, stretch wrapped lines to fill \code{max_width}.}
 
-\item{line_break}{How lines are chosen when wrapping.
-\code{"greedy"} (default) fills each line as far as it will go and
-never reconsiders. \code{"optimal"} chooses the breaks together so
-the paragraph as a whole reads best, in the spirit of Knuth-Plass:
-pulling one word down early can improve every later line, which a
-greedy pass cannot see. Requires \code{max_width}, and costs a
-little more layout time.}
+\item{line_break}{\code{"greedy"} or \code{"optimal"}; see \code{\link[=latex_grob]{latex_grob()}}.}
 
-\item{markdown_style}{Default style for \code{\link{markdown_grob}} and
-\code{\link{markdown_box_grob}}: a \code{\link{markdown_style}}
-object, CSS text, or a path to a \code{.css} file.}
+\item{markdown_style}{Default style for \code{\link[=markdown_grob]{markdown_grob()}} and
+\code{\link[=markdown_box_grob]{markdown_box_grob()}}: a \code{\link[=markdown_style]{markdown_style()}}, CSS text, or a path to
+a \code{.css} file.}
+
+\item{device_math}{If \code{TRUE}, any plot label containing math, such as
+\code{"Slope $x^2$"}, is typeset as LaTeX. This works for base
+graphics (\code{main}, \code{xlab}, \code{text()}, \code{legend()}, ...), and also for
+lattice, grid and ggplot2. Labels without math, such as
+\code{"Cost $5-$10"}, are left alone.
+
+Heights are not adjusted: a tall formula can overflow a margin or a
+\code{legend()} box. Measure it with \code{\link[=latex_dims]{latex_dims()}} and make room with
+\code{par(mar = )}. See \code{vignette("base-graphics")} for the rules and
+limitations.}
+
+\item{main_font, sans_font, mono_font}{The fonts for text: the body, \verb{\\textsf}
+and \verb{\\sffamily}, and \verb{\\texttt}, \verb{\\ttfamily} and \verb{\verb}. Each is the
+name of a font given to \code{\link[=load_font]{load_font()}}, an installed family, or a font
+file, which is loaded. \code{NULL} keeps the defaults: \code{gp$fontfamily} (or
+\code{"sans"}) for the body, \code{"sans"} and \code{"mono"}. A \code{gp$fontfamily} in a
+call wins over \code{main_font}.}
 }
 \value{
-Invisibly returns the previous settings (a list). With no
-arguments, returns the current settings visibly.
+The previous settings, invisibly. With no arguments, the
+current settings.
 }
 \description{
-A single entry point for project-wide defaults used by
-\code{\link{latex_grob}}, \code{\link{grid.latex}},
-\code{\link{latex_dims}}, and \code{\link{latex_tree}}. Options set
-here are applied only when the corresponding argument is \emph{not}
-supplied at the call site, so explicit arguments always win.
+Sets defaults for \code{\link[=latex_grob]{latex_grob()}}, \code{\link[=grid.latex]{grid.latex()}}, \code{\link[=latex_dims]{latex_dims()}},
+\code{\link[=latex_tree]{latex_tree()}} and the markdown functions. An argument given in a call
+always wins over the default.
 }
 \details{
-Calling \code{latex_options()} with no arguments returns the current
-settings (a list whose \code{NULL} entries mean "use the built-in
-default"). Supply one or more named arguments to update them.
+With no arguments, returns the current settings (\code{NULL} means the
+built-in default). Setting an option to \code{NULL} resets it. The previous
+settings are returned, so \code{do.call(latex_options, old)} restores them.
 
-Font size and line spacing are controlled via \code{gp} parameters
-(\code{fontsize}, \code{cex}, \code{lineheight}) at the grob level
---- see \code{\link{latex_grob}}.
+Size and line spacing are set with \code{gp} (\code{fontsize}, \code{cex},
+\code{lineheight}), not here.
 }
 \examples{
 \donttest{
-  latex_options(math_font = "stix", render_mode = "typeface")
-  grid.latex("\\\\sum_{i=1}^{n} i^{2}", gp = grid::gpar(fontsize = 14))
-  reset_latex_options()
+  old <- latex_options(math_font = "stix", render_mode = "typeface")
+  grid.latex("$\\\\sum_{i=1}^{n} i^{2}$", gp = grid::gpar(fontsize = 14))
+  do.call(latex_options, old)
+
+  # Math in base graphics, with no other change to the plotting code.
+  latex_options(device_math = TRUE)
+  plot(1:10, (1:10)^2,
+       main = "Slope $\\\\hat{\\\\beta}_1 = \\\\sum_{i=1}^{n} x_i^2$",
+       ylab = "$y^2$")
+}
+\dontshow{
+# pkgdown saves example figures only after all the example code has run,
+# so the option must stay on there or the plot shows literal $...$.
+# Everywhere else, including R CMD check, switch it off again.
+if (!identical(Sys.getenv("IN_PKGDOWN"), "true"))
+  latex_options(device_math = FALSE)
 }
 }
 \seealso{
-\code{\link{available_math_fonts}}, \code{\link{latex_grob}}
+\code{\link[=available_fonts]{available_fonts()}}, \code{\link[=load_font]{load_font()}}, \code{\link[=latex_grob]{latex_grob()}}
 }

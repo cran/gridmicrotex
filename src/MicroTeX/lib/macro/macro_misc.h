@@ -5,9 +5,10 @@
 
 #include "atom/atom_basic.h"
 #include "atom/atom_misc.h"
+#include "atom/atom_scripts.h"
 #include "atom/atom_sideset.h"
+#include "atom/diagram_atom.h"
 #include "core/formula.h"
-#include "core/parser.h"
 #include "core/split.h"
 #include "graphic/graphic.h"
 #include "macro/macro.h"
@@ -18,66 +19,83 @@
 
 namespace microtex {
 
-inline macro(fatalIfCmdConflict) {
-  NewCommandMacro::_errIfConflict = args[1] == "true";
+// MicroTeX's switch for its old parser's definition checks. The front end
+// follows LaTeX's rules whatever it says (\newcommand of a defined name
+// warns), so it is read and does nothing; Stage 8 decides whether it stays.
+inline cmdmacro(fatalIfCmdConflict) {
   return nullptr;
 }
 
-inline macro(breakEverywhere) {
-  RowAtom::_breakEverywhere = args[1] == "true";
+inline cmdmacro(breakEverywhere) {
+  RowAtom::_breakEverywhere = args.text(1) == "true";
   return nullptr;
 }
 
-inline macro(st) {
-  auto base = Formula(tp, args[1], false, tp.isMathMode())._root;
+inline cmdmacro(st) {
+  auto base = args.formula(1, args.isMathMode());
   return sptrOf<StrikeThroughAtom>(base);
 }
 
-inline macro(spATbreve) {
-  auto* vra = new VRowAtom(Formula("\\displaystyle\\!\\breve{}")._root);
+inline cmdmacro(spATbreve) {
+  auto* vra = new VRowAtom(args.formulaOf("\\displaystyle\\!\\breve{}"));
   vra->setRaise(UnitType::ex, 0.6f);
   return sptrOf<SmashedAtom>(sptr<Atom>(vra), "");
 }
 
-inline macro(clrlap) {
-  return sptrOf<LapedAtom>(Formula(tp, args[1])._root, args[0][0]);
+inline cmdmacro(clrlap) {
+  return sptrOf<LapedAtom>(args.formula(1, true, true), args.text(0)[0]);
 }
 
-inline macro(mathclrlap) {
-  return sptrOf<LapedAtom>(Formula(tp, args[1])._root, args[0][4]);
+inline cmdmacro(mathclrlap) {
+  return sptrOf<LapedAtom>(args.formula(1, true, true), args.text(0)[4]);
 }
 
-inline sptr<Atom> _cancel(int cancelType, Parser& tp, std::vector<std::string>& args) {
-  auto base = Formula(tp, args[1], false)._root;
+inline sptr<Atom> _cancel(int cancelType, CommandArgs& args) {
+  auto base = args.formula(1);
   if (base == nullptr) throw ex_parse("Cancel content must not be empty!");
   return sptrOf<CancelAtom>(base, cancelType);
 }
 
-inline macro(cancel) {
-  return _cancel(CancelAtom::SLASH, tp, args);
+inline cmdmacro(cancel) {
+  return _cancel(CancelAtom::SLASH, args);
 }
 
-inline macro(bcancel) {
-  return _cancel(CancelAtom::BACKSLASH, tp, args);
+inline cmdmacro(bcancel) {
+  return _cancel(CancelAtom::BACKSLASH, args);
 }
 
-inline macro(xcancel) {
-  return _cancel(CancelAtom::CROSS, tp, args);
+inline cmdmacro(xcancel) {
+  return _cancel(CancelAtom::CROSS, args);
 }
 
-inline macro(sout) {
-  return _cancel(CancelAtom::HORIZONTAL, tp, args);
+// cancel's \cancelto{value}{base}: the base struck by an arrow, with the
+// value at its tip as a superscript.
+inline cmdmacro(cancelto) {
+  auto value = args.formula(1);
+  auto base = args.formula(2);
+  if (base == nullptr) throw ex_parse("Cancel content must not be empty!");
+  return sptrOf<ScriptsAtom>(sptrOf<CancelAtom>(base, CancelAtom::ARROW), nullptr, value);
 }
 
-inline macro(underscore) {
+// ulem's: a strike-out and an underline that break with their text, which
+// is text in text and math in math.
+inline cmdmacro(sout) {
+  return sptrOf<RuleDecorAtom>(args.formula(1, args.isMathMode()), false);
+}
+
+inline cmdmacro(uline) {
+  return sptrOf<RuleDecorAtom>(args.formula(1, args.isMathMode()), true);
+}
+
+inline cmdmacro(underscore) {
   return SymbolAtom::get("_");
 }
 
-inline macro(nbsp) {
+inline cmdmacro(nbsp) {
   return sptrOf<SpaceAtom>();
 }
 
-inline macro(joinrel) {
+inline cmdmacro(joinrel) {
   return sptrOf<TypedAtom>(
     AtomType::relation,
     AtomType::relation,
@@ -85,141 +103,99 @@ inline macro(joinrel) {
   );
 }
 
-inline macro(smash) {
-  return sptrOf<SmashedAtom>(Formula(tp, args[1], false)._root, args[2]);
+inline cmdmacro(smash) {
+  return sptrOf<SmashedAtom>(args.formula(1), args.text(2));
 }
 
-inline macro(makeatletter) {
-  tp.makeAtLetter();
-  return nullptr;
+// As in LaTeX, a phantom of text is text, and of math is math.
+inline cmdmacro(hphantom) {
+  return sptrOf<PhantomAtom>(args.formula(1, args.isMathMode()), true, false, false);
 }
 
-inline macro(makeatother) {
-  tp.makeAtOther();
-  return nullptr;
+inline cmdmacro(vphantom) {
+  return sptrOf<PhantomAtom>(args.formula(1, args.isMathMode()), false, true, true);
 }
 
-inline macro(newenvironment) {
-  int opt = 0;
-  if (!args[4].empty()) valueOf(args[4], opt);
-
-  NewEnvironmentMacro::addNewEnvironment(args[1], args[2], args[3], opt);
-  return nullptr;
+inline cmdmacro(phantom) {
+  return sptrOf<PhantomAtom>(args.formula(1, args.isMathMode()), true, true, true);
 }
 
-inline macro(renewenvironment) {
-  int opt = 0;
-  if (!args[4].empty()) valueOf(args[4], opt);
-
-  NewEnvironmentMacro::addRenewEnvironment(args[1], args[2], args[3], opt);
-  return nullptr;
+inline cmdmacro(vcenter) {
+  const auto body = args.formula(1, args.isMathMode());
+  return sptrOf<VCenterAtom>(body != nullptr ? body : sptrOf<EmptyAtom>());
 }
 
-inline macro(hphantom) {
-  return sptrOf<PhantomAtom>(Formula(tp, args[1], false)._root, true, false, false);
+inline cmdmacro(enclose) {
+  const auto& name = args.text(0);
+  using K = EncloseAtom::Kind;
+  const K kind = name == "overlinesegment" ? K::overSegment
+                 : name == "underlinesegment" ? K::underSegment
+                 : name == "angl"             ? K::angle
+                 : name == "phase"            ? K::phase
+                 : name == "overleftharpoon"  ? K::harpoonLeft
+                 : name == "overrightharpoon" ? K::harpoonRight
+                 : name == "Overrightarrow"   ? K::doubleArrow
+                                              : K::circle;
+  return sptrOf<EncloseAtom>(kind, args.formula(1, args.isMathMode()));
 }
 
-inline macro(vphantom) {
-  return sptrOf<PhantomAtom>(Formula(tp, args[1], false)._root, false, true, true);
+// KaTeX's: the first in text, the second in math.
+inline cmdmacro(TextOrMath) {
+  return args.isMathMode() ? args.formula(2, true) : args.formula(1, false);
 }
 
-inline macro(phantom) {
-  return sptr<Atom>(new PhantomAtom(Formula(tp, args[1], false)._root, true, true, true));
+inline cmdmacro(mathchoice) {
+  return sptrOf<MathChoiceAtom>(args.formula(1), args.formula(2), args.formula(3), args.formula(4));
 }
 
-inline macro(surd) {
-  return sptrOf<VCenterAtom>(SymbolAtom::get("surdsign"));
+inline cmdmacro(surd) {
+  return sptrOf<VCenterAtom>(SymbolAtom::get("sqrt"));
 }
 
-inline macro(lmoustache) {
+inline cmdmacro(lmoustache) {
   auto* s = new SymbolAtom(*(SymbolAtom::get("lmoustache")));
   auto b = sptrOf<BigSymbolAtom>(sptr<SymbolAtom>(s), 1);
   b->_type = AtomType::opening;
   return b;
 }
 
-inline macro(rmoustache) {
+inline cmdmacro(rmoustache) {
   auto* s = new SymbolAtom(*(SymbolAtom::get("rmoustache")));
   auto b = sptrOf<BigSymbolAtom>(sptr<SymbolAtom>(s), 1);
   b->_type = AtomType::closing;
   return b;
 }
 
-inline macro(breakmark) {
+inline cmdmacro(breakmark) {
   // `\-` is TeX's discretionary hyphen: it offers a break and draws a
   // hyphen if that break is taken. It used to offer the break and draw
   // nothing, which is worse than not breaking at all.
   return sptrOf<HyphenMarkAtom>();
 }
 
-inline macro(nokern) {
+inline cmdmacro(nokern) {
   return sptrOf<NokernAtom>();
 }
 
 /**************************************** limits macros *******************************************/
 
-inline sptr<Atom> _limits_type(Parser& tp, Args& args, LimitsType type) {
-  auto atom = tp.popBack();
-  if (atom != nullptr)
-    atom->_limitsType = type;
-  return atom;
-}
-
-inline macro(nolimits) {
-  return _limits_type(tp, args, LimitsType::noLimits);
-}
-
-inline macro(limits) {
-  return _limits_type(tp, args, LimitsType::limits);
-}
-
-inline macro(normal) {
-  return _limits_type(tp, args, LimitsType::normal);
-}
-
 /***************************************** implement at .cpp **************************************/
 
-macro(longdiv);
+cmdmacro(longdiv);
 
-macro(char);
+cmdmacro(hvspace);
 
-macro(cr);
+cmdmacro(rule);
 
-macro(kern);
+cmdmacro(raisebox);
 
-macro(hvspace);
+cmdmacro(romannumeral);
 
-macro(rule);
-
-macro(newcommand);
-
-macro(renewcommand);
-
-macro(providecommand);
-
-macro(def);
-
-macro(raisebox);
-
-macro(romannumeral);
-
-macro(zstack);
-
-#ifdef GRAPHICS_DEBUG
-
-macro(debug);
-
-macro(undebug);
-
-#endif  // GRAPHICS_DEBUG
-
-inline macro(backslashcr) {
-  return macro_cr(tp, args);
-}
+cmdmacro(zstack);
 
 /**************************************** not implemented *****************************************/
 
-inline macro(includegraphics) {
+inline cmdmacro(includegraphics) {
   return nullptr;
 }
 

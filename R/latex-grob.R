@@ -1,245 +1,140 @@
-#' Create a grid grob from a LaTeX expression
+#' Create a grid grob from LaTeX
 #'
-#' Parses a LaTeX math expression and returns a grid grob object
-#' that renders the formula using native grid graphics primitives.
-#' The grob supports standard grid queries such as \code{grobWidth()},
-#' \code{grobHeight()}, \code{grobX()}, and \code{grobY()}.
+#' `latex_grob()` returns a grob that draws LaTeX: a formula, a label
+#' mixing text and math, or a document body. `grid.latex()` draws it
+#' straight away. The grob works with `grobWidth()`, `grobHeight()`,
+#' `grobX()` and `grobY()`.
 #'
-#' @param tex Character string of LaTeX math code.
-#' @param x,y Position in grid coordinates.
-#' @param default.units Units for x, y if given as numeric.
-#' @param hjust,vjust Horizontal/vertical justification. Accepts the
-#'   usual numeric values in `[0, 1]`. As a convenience, `hjust` also
-#'   accepts the strings `"left"`/`"bbleft"`, `"center"`/`"centre"`/
-#'   `"middle"`/`"bbcentre"`, and `"right"`/`"bbright"`; `vjust` accepts
-#'   `"bottom"`, `"center"`/`"centre"`/`"middle"`, `"top"`, and
-#'   `"baseline"`. `"baseline"` aligns the formula's math baseline with
-#'   the anchor point — handy for placing a formula in flowing text.
-#' @param rot Rotation angle in degrees, counter-clockwise (default: 0).
-#'   Matches the \code{rot} parameter of \code{\link[grid]{textGrob}}.
-#' @param math_font Name of the math font to use (e.g., \code{"stix"}).
-#'   Use \code{""} (default) for Lete Sans Math, which pairs with R's
-#'   default sans-serif text font.
-#'   See \code{\link{available_math_fonts}} for loaded fonts.
-#' @param max_width Numeric maximum width in big points for automatic
-#'   line wrapping.  Use \code{0} (default) for no wrapping.
-#' @param tex_style Character: TeX style override. One of \code{""}
-#'   (default; let the parser decide), \code{"display"}, \code{"text"},
-#'   \code{"script"}, or \code{"scriptscript"}. See
-#'   \code{\link{latex_grob}} for the semantics of each value.
-#' @param input_mode How \code{tex} is interpreted before being parsed.
-#'   \code{"mixed"} (default) wraps the input in \code{\\text{...}} so the
-#'   string reads as ordinary text and \code{$...$} (or \code{\\(...\\)})
-#'   opens math mode, matching document-level LaTeX semantics. Useful for
-#'   labels that arrive from external sources mixing prose and math without
-#'   explicit \code{\\text{}} markers. \code{"math"} is the classic
-#'   MicroTeX behaviour --- the whole string is treated as math, so unwrapped
-#'   prose renders as spaced math italics. The default can be changed globally via
-#'   \code{\link{latex_options}(input_mode = "math")}. See \code{\link{latex_wrap}}
-#'  for details on the wrapping process.
-#' @param render_mode Character string: \code{"typeface"} (default) renders
-#'   glyphs as native text using the math font, producing
-#'   selectable/accessible text in PDF and SVG output.
-#'   Bundled math fonts and any registered via \code{\link{load_math_font}}
-#'   are read directly from their OTF files --- no system-wide font
-#'   install is required.
-#'   Falls back to path mode automatically on devices that lack the
-#'   R \eqn{\geq} 4.3 glyph engine (e.g., the base \code{pdf()} device).
-#'   For selectable PDF output, prefer \code{\link[grDevices]{cairo_pdf}}.
-#'   \code{"path"} renders math symbols as filled vector paths (works on
-#'   all devices but text is not selectable in PDF/SVG).
-#' @param justify Logical. When \code{TRUE}, wrapped text is stretched at
-#'   its interword spaces so every line but the last fills
-#'   \code{max_width} exactly. Requires \code{max_width}: it acts on the
-#'   lines the wrapper produces, so it does nothing on its own.
-#'   \code{FALSE} (default) leaves the right edge ragged, matching R's own
-#'   text drawing. In a narrow column, expect wide word spaces; mark the
-#'   words that may break with \code{\\-} to tighten them.
-#' @param line_break How lines are chosen when wrapping.
-#'   \code{"greedy"} (default) fills each line as far as it will go and
-#'   never reconsiders. \code{"optimal"} chooses the breaks together so
-#'   the paragraph as a whole reads best, in the spirit of Knuth-Plass:
-#'   pulling one word down early can improve every later line, which a
-#'   greedy pass cannot see. Requires \code{max_width}, and costs a
-#'   little more layout time.
-#' @param debug Logical; if \code{TRUE}, draws diagnostic overlays on the
-#'   grob --- the full bounding box (dashed gray), the baseline (solid
-#'   red), the depth line (dashed gray), and a small dot at each
-#'   MicroTeX draw record's origin. Useful for checking positioning and
-#'   diagnosing vertical alignment.
-#' @param name Optional grob name.
-#' @param gp Graphical parameters (see \code{\link[grid]{gpar}}).
-#'   Common entries: \code{col} (formula foreground), \code{fontfamily}
-#'   (text font), \code{fontsize} / \code{cex}
-#'   (formula size), and \code{lineheight} (multi-line spacing). See
-#'   \code{\link{latex_grob}} for how each of these flows through
-#'   MicroTeX.
+#' @param tex LaTeX, as a character string.
+#' @param x,y Position.
+#' @param default.units Units for `x` and `y` when they are numbers.
+#' @param hjust,vjust Justification: a number in `[0, 1]`, or a name.
+#'   `hjust` takes `"left"`, `"center"` and `"right"` (also `"centre"`,
+#'   `"middle"`, `"bbleft"`, `"bbcentre"`, `"bbright"`). `vjust` takes
+#'   `"bottom"`, `"center"`, `"top"` and `"baseline"`, which puts the
+#'   formula's baseline on `y`.
+#' @param rot Rotation in degrees, counter-clockwise.
+#' @param math_font Math font: `"lete"` (Lete Sans Math, the default),
+#'   `"stix"` (STIX Two Math), or one added with [load_font()]. See
+#'   [available_fonts()]. A font that is not loaded, or has no math table, is
+#'   an error.
+#' @param max_width Width in big points (1/72 inch) at which lines wrap.
+#'   `0`, the default, does not wrap.
+#' @param tex_style Force a TeX style: `"display"`, `"text"`, `"script"`
+#'   or `"scriptscript"`. `""`, the default, follows the delimiters. See
+#'   Details.
+#' @param input_mode How `tex` is read:
+#'   * `"mixed"` (default): text, with math between `$...$` or `\(...\)`.
+#'     A newline starts a new line.
+#'   * `"math"`: everything is math; write text in `\text{}`.
+#'   * `"document"`: a LaTeX document body, with paragraphs, numbered
+#'     headings and displayed equations. Use it with `max_width`.
+#' @param render_mode `"typeface"` (default) draws glyphs as text, which
+#'   can be selected in PDF and SVG output. It needs a device such as
+#'   ragg, svglite or [grDevices::cairo_pdf()], and falls back to
+#'   `"path"` on others, such as `pdf()`. `"path"` draws glyphs as
+#'   outlines, which works on every device.
+#' @param justify If `TRUE`, wrapped lines are stretched to fill
+#'   `max_width`, except the last. Needs `max_width`.
+#' @param line_break `"greedy"` (default) fills one line at a time.
+#'   `"optimal"` chooses the breaks for the whole paragraph. Needs
+#'   `max_width`.
+#' @param debug If `TRUE`, draws the bounding box, the baseline (red) and
+#'   a dot at the origin of each glyph.
+#' @param name Grob name.
+#' @param gp Graphical parameters from [grid::gpar()]: `col`,
+#'   `fontfamily`, `fontsize`, `cex` and `lineheight`. See Details.
 #'
 #' @details
-#' ## Controlling TeX style with `tex_style`
+#' ## Style
 #'
-#' `tex_style` selects the size-and-spacing regime MicroTeX applies to
-#' the whole expression. It changes the *style* (display vs. text), not
-#' the font size --- size is always set via `gp$fontsize` / `gp$cex`;
-#' style-dependent shrinking (for `"script"` and `"scriptscript"`) is
-#' applied on top of that size.
+#' `$...$` sets a formula in text style, as in a paragraph; `$$...$$` and
+#' `\[...\]` set it in display style, with larger operators and limits
+#' above and below. A label with no delimiters is set in text style.
+#' `tex_style` forces one style on the whole formula; `"script"` and
+#' `"scriptscript"` are the smaller styles of sub- and superscripts. For
+#' part of a formula, use `\displaystyle`, `\textstyle`, `\scriptstyle`
+#' or `\scriptscriptstyle`.
 #'
-#' - `""` (default): let the parser choose based on the delimiters in
-#'   `tex`. Inline delimiters (single `$`, or `\(...\)`) produce
-#'   `"text"` style; display delimiters (double `$$`, or `\[...\]`)
-#'   produce `"display"` style. If the string has no delimiters,
-#'   MicroTeX defaults to `"text"` style.
-#' - `"display"`: force display style. Large operators (`\sum`,
-#'   `\int`, `\prod`) render at their full size, limits are placed
-#'   above/below rather than as subscripts/superscripts, and fractions
-#'   use full-size numerators and denominators. Useful when you want a
-#'   display-style equation inline in a label, legend, or
-#'   `element_latex()` title.
-#' - `"text"`: force text (inline) style. Big operators shrink to their
-#'   inline size and limits attach as scripts. The right choice for
-#'   formulas embedded in a line of prose.
-#' - `"script"`: force script style --- the size normally used for
-#'   first-level subscripts and superscripts. Produces a smaller,
-#'   tighter layout; mainly useful for callouts or sub-labels where a
-#'   compact equation is wanted.
-#' - `"scriptscript"`: force scriptscript style --- the smallest style,
-#'   used by TeX for doubly-nested scripts. Rarely needed on its own;
-#'   primarily for very dense annotations.
+#' ## Graphical parameters
 #'
-#' `tex_style` applies to the entire expression. To override the style
-#' of a sub-expression from within `tex`, use the inline TeX commands
-#' `\displaystyle`, `\textstyle`, `\scriptstyle`, or
-#' `\scriptscriptstyle`.
+#' * `col`: the colour. `\textcolor` overrides it.
+#' * `fontfamily`: the font of text, such as `"serif"` or the name of any
+#'   installed font. Math uses `math_font`. Bold and italic come from
+#'   `\textbf{}` and `\textit{}`, not from `fontface`.
+#' * `fontsize`, `cex`: the size is `fontsize * cex` points (default 20).
+#' * `lineheight`: line spacing (default 1.2).
 #'
-#' ## Graphical parameters (`gp`)
+#' ## Errors
 #'
-#' - `col`: default foreground color for the formula. Individual
-#'   elements can still be overridden with an inline `\textcolor`
-#'   command in the LaTeX string.
-#' - `fontfamily`: controls the font of text inside `\text` and `\mbox`
-#'   blocks. For example, `gpar(fontfamily = "serif")` renders `\text`
-#'   content in R's serif family. Any font available to R's graphics
-#'   system works --- base families (`"sans"`, `"serif"`, `"mono"`) as
-#'   well as fonts registered via \pkg{showtext} or \pkg{systemfonts}.
-#'   Math symbols always use the selected math font (see `math_font`).
-#'   Bold/italic text is controlled from within the LaTeX source
-#'   (`\textbf{}`, `\textit{}`, `\bf`, ...), not via `gp$fontface` ---
-#'   MicroTeX needs the style at layout time to size each run correctly,
-#'   so a `gpar()`-level face is not consulted.
+#' Invalid LaTeX is drawn as well as it can be, with one warning listing
+#' each problem by line and column. An unknown command is drawn in red. A
+#' macro that expands without end, or nesting deeper than 400 levels, is
+#' an error.
 #'
-#'   `fontfamily` *also* drives MicroTeX's layout metrics for non-math
-#'   text: the matching system font is resolved via \pkg{systemfonts},
-#'   a minimal metrics file is generated on first use and cached under
-#'   `tools::R_user_dir("gridmicrotex", "cache")`, so MicroTeX's
-#'   spacing of `\text` blocks stays in sync with what \pkg{grid}
-#'   actually draws. When `fontfamily` is unset, the R default
-#'   (`"sans"`) is used. No manual font loading is required for text
-#'   fonts; [load_math_font()] remains only for adding custom **math**
-#'   fonts.
-#' - `fontsize` / `cex`: formula size is `fontsize * cex` big points
-#'   (default 20 * 1). Both math and text scale together. The effective
-#'   size is baked into the parsed layout, so downstream viewports that
-#'   inherit `cex` will not re-scale the grob (matching `textGrob`
-#'   semantics when `gp` is set explicitly).
-#' - `lineheight`: controls multi-line spacing (default 1.2). The
-#'   inter-line gap is `(lineheight - 1) * fontsize` big points.
+#' ## Pasted LaTeX
 #'
-#' ## LaTeX document-level wrappers
+#' LaTeX from a document can be pasted as it is: the output of
+#' `knitr::kable()` or `xtable`, a `table` float, or a paper's body with
+#' `input_mode = "document"`. The preamble, `\maketitle` and `\label` draw
+#' nothing, and `\caption` is drawn where it is written. `\ref` and
+#' `\pageref` draw `??`, `\eqref` draws `(??)` and `\cite` draws `[?]`,
+#' with a warning. A footnote is set where it is written, and equations
+#' are not numbered.
 #'
-#' The parser accepts raw output from \code{print.xtable()},
-#' \code{knitr::kable()}, and similar functions that emit complete
-#' `tabular` LaTeX. The following document-level constructs are
-#' recognized and rewritten silently before the input reaches MicroTeX:
+#' Not supported: `\tag`, `\verb`, `\textsc`, switches such as `\bfseries`
+#' and `\itshape` (use `\textbf{}` and `\textit{}`, or `\bf` and `\it`),
+#' the `description` list, theorem environments and TikZ.
 #'
-#' **Removed (no visual effect):**
-#' * `%`-to-end-of-line comments (escaped `\%` is preserved)
-#' * preamble: `\documentclass[...]{...}`, `\usepackage[...]{...}`,
-#'   `\begin{document}` / `\end{document}`
-#' * title metadata: `\maketitle`, `\title{...}`, `\author{...}`
-#' * cross-reference labels: `\label{...}`
-#' * float wrappers: `\begin{table}` / `\end{table}`, `\begin{figure}` /
-#'   `\end{figure}` (and starred variants)
-#' * layout scopes: `\centering`, `\raggedright`, `\raggedleft`,
-#'   `\flushleft`, `\flushright`
+#' ## Images
 #'
-#' **Rewritten:**
-#' * booktabs rules: `\toprule`, `\midrule`, `\bottomrule`, `\cmidrule`
-#'   are mapped to `\hline`. The optional column-range and trim
-#'   arguments of `\cmidrule` are discarded (MicroTeX has no concept of
-#'   partial-column rules).
-#' * `\caption[short]{X}` is extracted as `\text{X}\\` at its source
-#'   position, so a caption written after `\includegraphics` renders below
-#'   the figure and one written before a `tabular` renders above the table.
-#'   Full LaTeX instead positions the caption by float type regardless of
-#'   source order, and numbers it from a counter; there is no counter here.
-#'   Wrap the figure and its caption in `\begin{array}{c}...\end{array}` to
-#'   centre them on each other (`\centering` is dropped --- a grob has no
-#'   page to centre against).
-#' * `\graphicspath{{dir/}}` and `\DeclareGraphicsExtensions{...}` are
-#'   consumed rather than typeset; the former's directories are searched.
+#' `\includegraphics[options]{file}` draws a local PNG, JPEG or SVG file.
+#' Each format needs a suggested package: png, jpeg, or rsvg and
+#' grImport2 for SVG. `width`, `height` and `scale` size the image,
+#' `keepaspectratio` fits it inside both, and `angle` rotates it;
+#' `\textwidth` means `max_width`. `trim` and `clip` are ignored with a
+#' warning. The extension may be left off, and `\graphicspath{{dir/}}`
+#' adds a folder to search.
 #'
-#' **Images:**
-#' * `\includegraphics[opts]{file}` draws a PNG, JPEG or SVG inline. The
-#'   starred form is accepted and behaves identically. `width`, `height`
-#'   and `scale` take any LaTeX length (`\textwidth` resolves against
-#'   `max_width`, and without one falls back to the file's own size with a
-#'   warning); `scale` multiplies whatever `width`/`height` settled on, and
-#'   `keepaspectratio` fits inside them instead of stretching to fill.
-#'   `angle` rotates the figure and grows the surrounding box to the rotated
-#'   bounds, as `\rotatebox` does. `origin`, `trim`, `clip` and `viewport`
-#'   are parsed but not applied, and warn once so the difference is not
-#'   silent; so does a length that cannot be read, or one that sizes the
-#'   figure to nothing.
-#' * The extension may be omitted, as in LaTeX: `{plots/fig}` finds
-#'   `plots/fig.svg`, then `.png`, `.jpg`, `.jpeg`.
-#' * An SVG is drawn as real vector and stays sharp at any output
-#'   resolution; a bitmap does not, and warns when it would be shown below
-#'   150 dpi. PDF and EPS are not supported --- save the figure as SVG
-#'   instead. A file that cannot be read --- missing, unsupported, or an
-#'   SVG with no `rsvg` installed --- warns and draws its name rather than
-#'   disappearing.
+#' An SVG stays sharp at any size; a PNG or JPEG warns when it is shown
+#' below 150 dpi. PDF and EPS files are not supported. A file that cannot
+#' be drawn is an error, except with `input_mode = "document"`, where it
+#' warns and draws the file name instead.
 #'
-#' Anything not in this list is passed to MicroTeX unchanged. An unknown
-#' command is not an error: MicroTeX typesets its name in red, which
-#' makes unsupported markup easy to spot in the output.
+#' ## Parallel code
 #'
-#' ## Parallelism
-#' The MicroTeX engine keeps mutable C++ state for font caching and text
-#' measurement. Rendering is safe single-threaded and under separate-process
-#' backends such as \code{future::plan(multisession)}. It is \emph{not} safe
-#' under forked backends (\code{parallel::mclapply()},
-#' \code{future::plan(multicore)}) on Unix, because forked workers share that
-#' state without synchronisation. Use a socket/multisession backend instead.
+#' Do not draw in forked processes, such as `parallel::mclapply()` or
+#' `future::plan(multicore)`. Use `future::plan(multisession)` or a socket
+#' cluster instead.
 #'
-#' @return A \code{grid} grob of class \code{"latexgrob"}.
-#' @seealso \code{\link{grid.latex}}, \code{\link{latex_dims}},
-#'   \code{\link{geom_latex}}, \code{\link{available_math_fonts}},
-#' \code{\link{latex_wrap}}, \code{\link{latex_options}}
+#' @return `latex_grob()` returns a grob of class `"latexgrob"`;
+#'   `grid.latex()` draws it and returns it invisibly.
+#' @seealso [latex_dims()], [latex_options()], [markdown_grob()],
+#'   [geom_latex()]
 #' @export
 #'
 #' @examples
 #' \donttest{
-#'   g <- latex_grob(r"($\fcolorbox{red}{yellow}{\frac{a}{b}}$)",
-#'                   x = grid::unit(0.3, "npc"),
-#'                   y = grid::unit(0.3, "npc"),
-#'                   gp = grid::gpar(fontsize = 30))
+#'   grid::grid.newpage()
+#'   grid.latex(r"($x = \frac{-b \pm \sqrt{b^2 - 4ac}}{2a}$)",
+#'              y = 0.8, gp = grid::gpar(fontsize = 24))
+#'
+#'   # Colour, and a rotated grob
+#'   g <- latex_grob(r"($\colorbox{BurntOrange}{x^{2}} + y^{2}$)",
+#'                   x = 0.3, y = 0.4, rot = 45)
 #'   grid::grid.draw(g)
-#'   # Red formula
-#'   grid::grid.draw(latex_grob("$x^{2}$",
-#'                              x = grid::unit(0.3, "npc"),
-#'                              y = grid::unit(0.8, "npc"),
-#'                              gp = grid::gpar(col = "red")))
-#'
-#'                              # Rotated formula
-#'   grid::grid.draw(latex_grob(r"($\colorbox{BurntOrange}{x^{2}} + y^{2}$)",
-#'                              x = grid::unit(0.6, "npc"),
-#'                              y = grid::unit(0.3, "npc"),
-#'                              gp = grid::gpar(fontsize = 24),
-#'                              rot = 45))
-#'
 #'   grid.latex(r"($\textcolor{red}{x^{2}} + y^{2} = z^{2}$)",
-#'              x = grid::unit(0.6, "npc"),
-#'              y = grid::unit(0.8, "npc"),)
+#'              x = 0.7, y = 0.4, gp = grid::gpar(col = "grey30"))
+#'
+#'   # A document body, wrapped at 250 points
+#'   grid::grid.newpage()
+#'   doc <- r"(\section{Results}
+#' The fitted line is
+#' \[ \hat{y} = \beta_0 + \beta_1 x, \]
+#' and its slope, $\beta_1$, is positive.)"
+#'   grid.latex(doc, input_mode = "document", max_width = 250,
+#'              x = 0.05, y = 0.95, hjust = 0, vjust = 1,
+#'              gp = grid::gpar(fontsize = 12))
 #' }
 latex_grob <- function(tex,
                        x = grid::unit(0.5, "npc"),
@@ -251,7 +146,7 @@ latex_grob <- function(tex,
                        math_font = "",
                        max_width = 0,
                        tex_style = "",
-                       input_mode = c("mixed", "math"),
+                       input_mode = c("mixed", "math", "document"),
                        render_mode = c("typeface", "path"),
                        justify = FALSE,
                        line_break = c("greedy", "optimal"),
@@ -351,21 +246,16 @@ latex_grob <- function(tex,
   )
 }
 
-#' Look up a named anchor inside a LaTeX grob
+#' Position of a named point in a LaTeX grob
 #'
-#' Resolves a \code{\\mark\{name\}} that was placed inside the LaTeX
-#' source to a pair of \pkg{grid} units in the grob's parent viewport.
-#' The returned units already account for the grob's viewport position
-#' and \code{hjust}/\code{vjust}, so you can pass them directly to grid
-#' drawing functions to anchor other graphics on parts of the formula.
+#' Returns the position of a `\mark{name}` written in the LaTeX, as grid
+#' units that can be passed straight to other grid functions, for example
+#' to point an arrow at part of a formula.
 #'
-#' @param grob A \code{latexgrob} returned by \code{\link{latex_grob}}.
-#' @param name The mark name (the argument to \code{\\mark\{...\}}).
-#' @return A list with elements \code{x} and \code{y}, each a
-#'   \code{\link[grid]{unit}}. Mark coordinates are evaluated in the
-#'   grob's parent viewport. They assume an unrotated grob: with
-#'   \code{rot != 0} the returned position does not account for the
-#'   rotation.
+#' @param grob A grob from [latex_grob()].
+#' @param name The name given to `\mark{}`.
+#' @return A list with `x` and `y`, each a [grid::unit()]. Rotation
+#'   (`rot`) is not taken into account.
 #' @seealso \code{\link{latex_grob}}
 #' @export
 #'
@@ -431,8 +321,15 @@ grobMark <- function(grob, name) {
   bbright  = 1
 )
 
+.single_just <- function(x, arg) {
+  if (length(x) != 1L || !is.finite(x)) {
+    stop(arg, " must be a numeric or a single string.", call. = FALSE)
+  }
+  x
+}
+
 .resolve_hjust <- function(hjust) {
-  if (is.numeric(hjust)) return(hjust)
+  if (is.numeric(hjust)) return(.single_just(hjust, "hjust"))
   if (!is.character(hjust) || length(hjust) != 1L) {
     stop("hjust must be a numeric or a single string.", call. = FALSE)
   }
@@ -448,7 +345,7 @@ grobMark <- function(grob, name) {
 }
 
 .resolve_vjust <- function(vjust, bbox_bl_bp, bbox_h) {
-  if (is.numeric(vjust)) return(vjust)
+  if (is.numeric(vjust)) return(.single_just(vjust, "vjust"))
   if (!is.character(vjust) || length(vjust) != 1L) {
     stop("vjust must be a numeric or a single string.", call. = FALSE)
   }
@@ -481,28 +378,20 @@ grobMark <- function(grob, name) {
   # Patterns are registered on first use, not at load.
   .ensure_bundled_fonts_registered()
   .check_tex_style(tex_style)
-  input_mode <- match.arg(input_mode, c("math", "mixed"))
-  if (max_width < 0) stop("max_width must be non-negative.", call. = FALSE)
+  input_mode <- match.arg(input_mode, c("math", "mixed", "document"))
+  if (!is.numeric(max_width) || length(max_width) != 1L || is.na(max_width) ||
+      max_width < 0) {
+    stop("max_width must be a single non-negative number.", call. = FALSE)
+  }
 
   # Font size is needed before anything else now, because `em`/`ex` in an
   # \includegraphics option resolve against it.
   fontsize <- gp$fontsize %||% 20
   if (!is.null(gp$cex)) fontsize <- fontsize * gp$cex
 
-  # Images are resolved first, before any other rewriting, because both of
-  # the steps below would corrupt a file path: .strip_document_wrappers()
-  # eats `%`-to-end-of-line, and .expand_macros() would rewrite `\Users` or
-  # `\Temp` mid-path for anyone who had defined a macro by that name. The
-  # second pass catches an \includegraphics that a macro produced; it is a
-  # no-op when the first pass already consumed them all.
-  tex <- .resolve_graphics(tex, fontsize = fontsize, max_width = max_width)
-  tex <- .strip_document_wrappers(tex)
-  tex <- .expand_macros(tex)
-  tex <- .resolve_graphics(tex, fontsize = fontsize, max_width = max_width)
-  # The user-facing `tex` stays as the macro-expanded source so that
-  # editDetails() can re-parse without doubling up the \text{} wrap.
-  # `parse_input` is the actual string handed to the MicroTeX parser.
-  parse_input <- latex_wrap(tex, input_mode = input_mode)
+  # The parser reads UTF-8 bytes; a Latin-1 string would reach it as
+  # invalid ones.
+  tex <- enc2utf8(tex)
   math_font <- resolve_math_font(math_font)
 
   fg_color <- if (!is.null(gp$col)) {
@@ -534,34 +423,39 @@ grobMark <- function(grob, name) {
   # Only fontfamily matters for \text{} blocks: bold/italic runs come from
   # the LaTeX source (\textbf, \textit, ...) as per-record font_style, so a
   # gpar()-level fontface is not consulted.
+  # The body font: a family in `gp` wins over latex_options(main_font).
   text_gp <- grid::gpar()
-  if (!is.null(gp$fontfamily)) text_gp$fontfamily <- gp$fontfamily
+  family <- gp$fontfamily %||% .opt("main_font")
+  if (!is.null(family)) text_gp$fontfamily <- family
 
   main_font <- .resolve_text_font(text_gp$fontfamily %||% "sans")
 
-  measurer <- .make_text_measurer(text_gp)
+  roles <- .font_roles()
+  measurer <- .make_text_measurer(text_gp, roles)
   register_text_measurer(measurer)
   on.exit(clear_text_measurer(), add = TRUE)
 
   text_family <- text_gp$fontfamily %||% ""
 
-  layout <- .parse_latex_cached(
-    tex = parse_input, text_size = fontsize, line_space = line_space,
+  layout <- .bake_font_roles(.parse_latex_cached(
+    tex = tex, text_size = fontsize, line_space = line_space,
     fg_color = fg_color, max_width = max_width, math_font = math_font,
     main_font = main_font, use_path = (render_mode == "path"),
     tex_style = tex_style, text_family = text_family, justify = justify,
-    optimal_break = identical(line_break, "optimal")
-  )
+    optimal_break = identical(line_break, "optimal"), input_mode = input_mode
+  ), roles)
+  # Read off the layout rather than the parse, so a cached one says it too.
+  .warn_diagnostics(attr(layout, "diagnostics"))
 
   path_layout <- NULL
   if (with_path_fallback && render_mode == "typeface") {
-    path_layout <- .parse_latex_cached(
-      tex = parse_input, text_size = fontsize, line_space = line_space,
+    path_layout <- .bake_font_roles(.parse_latex_cached(
+      tex = tex, text_size = fontsize, line_space = line_space,
       fg_color = fg_color, max_width = max_width, math_font = math_font,
       main_font = main_font, use_path = TRUE, tex_style = tex_style,
       text_family = text_family, justify = justify,
-      optimal_break = identical(line_break, "optimal")
-    )
+      optimal_break = identical(line_break, "optimal"), input_mode = input_mode
+    ), roles)
   }
 
   list(
@@ -576,14 +470,36 @@ grobMark <- function(grob, name) {
   )
 }
 
+# What the parser recovered from -- it drew the rest -- as one warning,
+# each problem at its line:col in the string the parser was given.
+.warn_diagnostics <- function(d) {
+  if (is.null(d) || !NROW(d)) return(invisible(NULL))
+  d <- d[order(d$line, d$col), , drop = FALSE]
+  lines <- sprintf("%d:%d: %s", d$line, d$col, d$message)
+  dropped <- attr(d, "dropped") %||% 0
+  if (dropped > 0) lines <- c(lines, sprintf("... and %d more", as.integer(dropped)))
+  warning(
+    "LaTeX input: ",
+    if (length(lines) == 1L) lines else paste0("\n  ", lines, collapse = ""),
+    call. = FALSE
+  )
+}
 
-# Check whether the current graphics device supports rendering glyphGrob
-# objects via the dev->glyph() graphics engine interface (R >= 4.3).
-# Uses dev.capabilities()$glyphs when a device is open; returns TRUE
-# when no device is open (layout-only / measurement context).
+
+# Check whether the current graphics device can set glyphGrob objects as
+# text via the dev->glyph() graphics engine interface (R >= 4.3). Uses
+# dev.capabilities()$glyphs when a device is open; returns TRUE when no
+# device is open (layout-only / measurement context).
+#
+# Base pdf() and postscript() are refused by name. pdf() does report
+# glyphs, but it names the font in the file without embedding it, so the
+# math is garbled in any viewer that lacks the font -- nearly all of them,
+# as the math fonts are bundled rather than installed ("FFN(x)" read as
+# "DDL&..."). Outlines draw right everywhere; cairo_pdf() embeds.
 .device_supports_typeface_glyphs <- function() {
   cur <- grDevices::dev.cur()
   if (cur == 1L) return(TRUE)  # null device (no drawing)
+  if (names(cur) %in% c("pdf", "postscript")) return(FALSE)
 
   caps <- grDevices::dev.capabilities()
   isTRUE(caps[["glyphs"]])
@@ -615,7 +531,7 @@ grobMark <- function(grob, name) {
   # done the sensible thing. A warning would also be escalated to an error
   # under options(warn = 2), which some CI setups use.
   message(
-    "Current graphics device does not support glyph rendering; falling ",
+    "Current graphics device cannot set the math font as text; falling ",
     "back to path mode, so math is drawn as outlines rather than text. ",
     "On a vector device -- svglite::svglite() or grDevices::cairo_pdf() ",
     "-- it stays selectable."
@@ -822,15 +738,7 @@ yDetails.latexgrob <- function(x, theta) {
 }
 
 
-#' Draw LaTeX directly to the current device
-#'
-#' A convenience wrapper that creates a \code{\link{latex_grob}} and
-#' immediately draws it on the current device via
-#' \code{\link[grid]{grid.draw}}.
-#'
-#' @param tex Character string of LaTeX math code.
-#' @param ... Additional arguments passed to \code{\link{latex_grob}}.
-#' @return Invisibly returns the grob.
+#' @param ... Arguments passed to `latex_grob()`.
 #' @rdname latex_grob
 #' @export
 #'
@@ -840,27 +748,22 @@ grid.latex <- function(tex, ...) {
   invisible(g)
 }
 
-#' Get dimensions of a LaTeX expression
+#' Size of a LaTeX expression
 #'
 #' @inheritParams latex_grob
-#' @return A list with the following elements:
-#' \itemize{
-#'   \item \code{width}, \code{height}, \code{depth}: grid unit objects
-#'     in big points. \code{height} is total height (ascent + descent).
-#'   \item \code{baseline}: grid unit object giving the baseline position
-#'     measured in big points from the \emph{bottom} of the bounding box.
-#'     Equivalent to \code{height - depth} for single-line formulas. Useful
-#'     for aligning a formula's baseline with surrounding text.
-#'   \item \code{is_split}: logical; \code{TRUE} if the formula was wrapped
-#'     across multiple lines (only possible when \code{max_width > 0}).
-#' }
+#' @return A list of grid units in big points:
+#'   * `width`, `height`: the size of the bounding box.
+#'   * `depth`: how far it extends below the baseline.
+#'   * `baseline`: the height of the baseline above the bottom.
+#'
+#'   And `is_split`: `TRUE` if the text was wrapped over several lines.
 #' @export
 #'
 #' @examples
-#' latex_dims("\\frac{a}{b}")
+#' latex_dims(r"($\frac{a}{b}$)")
 latex_dims <- function(tex, math_font = "", max_width = 0,
                        tex_style = "",
-                       input_mode = c("mixed", "math"),
+                       input_mode = c("mixed", "math", "document"),
                        render_mode = c("typeface", "path"),
                        justify = FALSE,
                        line_break = c("greedy", "optimal"),
@@ -890,24 +793,62 @@ latex_dims <- function(tex, math_font = "", max_width = 0,
 }
 
 
-# On some Windows locale/font combinations, measuring can error for CJK text.
-# Keep layout flowing with a simple width fallback instead of failing hard.
-# `tg` is a textGrob carrying the measurement gp; `em` is the font size the
-# measurement runs at (the measurer's ref_size).
+# The measurer's grob, carrying the measurement gp and, per call, the label.
+#
+# grid evaluates a grob's size with the device locked (R >= 4.6), and an
+# error that unwinds out of that evaluation leaves the lock on: R's
+# eval_with_gd() sets the hook that lifts it before begincontext(), which
+# clears it. Every later dev.off() of the device then warns "Killing locked
+# device". pdf() raises such errors for text outside its encoding under
+# R CMD check --as-cran (_R_CHECK_MBCS_CONVERSION_FAILURE_), so a textGrob
+# measured in tryCatch() left 15 of them in a check's test log. These
+# methods ask the device through string units instead, which grid
+# evaluates in C, and catch a failure before it leaves grid's evaluation:
+# what the device cannot measure reads as NA.
+.measure_extent <- function(size, convert, label) {
+  grid::unit(tryCatch(convert(size(label), "bigpts", valueOnly = TRUE),
+                      error = function(e) NA_real_), "bigpts")
+}
+
+#' @method widthDetails gridmicrotex_measure
+#' @export
+widthDetails.gridmicrotex_measure <- function(x) {
+  .measure_extent(grid::stringWidth, grid::convertWidth, x$label)
+}
+
+#' @method heightDetails gridmicrotex_measure
+#' @export
+heightDetails.gridmicrotex_measure <- function(x) {
+  .measure_extent(grid::stringHeight, grid::convertHeight, x$label)
+}
+
+#' @method ascentDetails gridmicrotex_measure
+#' @export
+ascentDetails.gridmicrotex_measure <- function(x) {
+  .measure_extent(grid::stringAscent, grid::convertHeight, x$label)
+}
+
+#' @method descentDetails gridmicrotex_measure
+#' @export
+descentDetails.gridmicrotex_measure <- function(x) {
+  .measure_extent(grid::stringDescent, grid::convertHeight, x$label)
+}
+
+# The whole string's width, or where the device cannot measure it (pdf()
+# for CJK text on some Windows locales, or outside its encoding under
+# --as-cran), a simple estimate that keeps the layout flowing. `tg` is the
+# measurer's grob; `em` is the font size the measurement runs at (the
+# measurer's ref_size).
 .measure_text_bigpts <- function(tg, text, em = 72) {
-  out <- tryCatch(
-    grid::convertWidth(grid::grobWidth(tg), "bigpts", valueOnly = TRUE),
-    error = function(e) {
-      w <- tryCatch(base::nchar(text, type = "width"), error = function(...) NA_real_)
-      if (is.na(w)) {
-        w <- base::nchar(text, type = "chars")
-      }
-      # Half an em per terminal width cell: narrow chars ~0.5 em, CJK
-      # (2 cells) ~1 em — matching the C++ heuristic in src/init.cpp.
-      as.numeric(w) * 0.5 * em
-    }
-  )
-  as.numeric(out)
+  out <- grid::convertWidth(grid::grobWidth(tg), "bigpts", valueOnly = TRUE)
+  if (!is.na(out)) return(as.numeric(out))
+  w <- tryCatch(base::nchar(text, type = "width"), error = function(...) NA_real_)
+  if (is.na(w)) {
+    w <- base::nchar(text, type = "chars")
+  }
+  # Half an em per terminal width cell: narrow chars ~0.5 em, CJK
+  # (2 cells) ~1 em — matching the C++ heuristic in src/init.cpp.
+  as.numeric(w) * 0.5 * em
 }
 
 
@@ -920,11 +861,13 @@ latex_dims <- function(tex, math_font = "", max_width = 0,
 #' @param text_gp A \code{\link[grid]{gpar}} object whose
 #'   \code{fontfamily} is used for measurement. The face comes from
 #'   MicroTeX's per-run \code{font_style}, not from \code{text_gp}.
+#' @param roles The fonts for \code{\textsf} and \code{\texttt}
+#'   (\code{.font_roles()}), or NULL for \code{"sans"} and \code{"mono"}.
 #' @return A function taking \code{(text, font_style)} that returns
 #'   \code{c(width_ratio, ascent_ratio, height_ratio)} where ratios
 #'   are relative to the font size.
 #' @noRd
-.make_text_measurer <- function(text_gp) {
+.make_text_measurer <- function(text_gp, roles = NULL) {
   ref_size <- 72  # reference size in points for measurement precision
 
   # Cache the R version check
@@ -937,12 +880,83 @@ latex_dims <- function(tex, math_font = "", max_width = 0,
   # repeated span.
   cache <- new.env(parent = emptyenv())
 
-  # `font_family` is the family named by a \gmfontfamily span, passed in by
-  # TextLayout_R. Defaulted, so the two-argument calls that predate it --
-  # including register_text_measurer() users -- keep working.
-  function(text, font_style, font_family = "") {
+  # A layout measures each distinct word of its prose once (the engine
+  # caches the rest), so a paper's vocabulary is some two thousand calls
+  # and each one's cost is what a long document waits on. What does not
+  # depend on the word is kept per font (style x family): the gpar, a grob
+  # to carry it, and each character's ascent and descent.
+  fonts <- new.env(parent = emptyenv())
+  font_for <- function(style, family) {
+    fkey <- paste0(style, "\x1f", family)
+    f <- fonts[[fkey]]
+    if (!is.null(f)) return(f)
+    gp <- grid::gpar(fontsize = ref_size, fontface = .resolve_text_face(style))
+    fam <- .resolve_text_family(style, text_gp$fontfamily, family, roles)
+    if (!is.null(fam)) {
+      gp$fontfamily <- fam
+    }
+    f <- new.env(parent = emptyenv())
+    # Carry the font settings on a throwaway grob rather than pushing a
+    # viewport. pushViewport() writes to the device's display list (6
+    # records per push/pop), which makes a caller's device look like it
+    # holds a plot: knitr then snapshots that page as a spurious blank
+    # figure before the real plot's grid.newpage(). grob* queries below
+    # only read metrics, through the size methods of its class
+    # (widthDetails.gridmicrotex_measure). Its label is set per call.
+    f$grob <- grid::grob(label = "", gp = gp, cl = "gridmicrotex_measure")
+    f$chars <- new.env(parent = emptyenv())
+    fonts[[fkey]] <- f
+    f
+  }
+  if (has_ascent_fn) {
+    grob_ascent <- get("grobAscent", envir = asNamespace("grid"))
+    grob_descent <- get("grobDescent", envir = asNamespace("grid"))
+  }
+  # A one-line string's ascent and descent are the largest of its
+  # characters' -- the rule R's own GEStrMetric() applies -- so each
+  # character is measured once per font and the word's are read off.
+  # NULL when the device cannot answer, and the caller measures the whole
+  # string instead.
+  char_extent <- function(f, text) {
+    # By code point, not strsplit(): the engine hands over its text marked
+    # "unknown", and on Windows strsplit() then cut a character outside the
+    # BMP (an emoji, a mathematical script letter) into an extra, empty
+    # piece.
+    cps <- utf8ToInt(text)
+    if (anyNA(cps)) return(NULL)
+    cps <- unique(cps)
+    if (!length(cps)) return(c(0, 0))
+    keys <- as.character(cps)
+    ext <- matrix(NA_real_, 2L, length(cps))
+    for (i in seq_along(cps)) {
+      ad <- f$chars[[keys[i]]]
+      if (is.null(ad)) {
+        tg <- f$grob
+        tg$label <- intToUtf8(cps[i])
+        ad <- c(
+          grid::convertHeight(grob_ascent(tg), "bigpts", valueOnly = TRUE),
+          grid::convertHeight(grob_descent(tg), "bigpts", valueOnly = TRUE)
+        )
+        if (anyNA(ad)) return(NULL)
+        f$chars[[keys[i]]] <- ad
+      }
+      ext[, i] <- ad
+    }
+    c(max(ext[1, ]), max(ext[2, ]))
+  }
+
+  .measure_registered_run <- function(text, font_style, font_family) {
+    fam <- .resolve_text_family(font_style, text_gp$fontfamily, font_family, roles)
+    face <- if (!is.null(fam)) .registered_face(fam, font_style)
+    if (is.null(face)) NULL else .measure_registered(text, face)
+  }
+
+  measure <- function(text, font_style, font_family) {
     key <- paste0(as.integer(font_style), "\x1f", font_family, "\x1f", text)
-    hit <- cache[[key]]
+    # The key becomes a variable name, which R caps at 10000 bytes, so a
+    # long run is measured every time rather than cached.
+    cacheable <- nchar(key, type = "bytes") <= 2048L
+    hit <- if (cacheable) cache[[key]]
     if (!is.null(hit)) return(hit)
 
     # MicroTeX probes C-style escapes while tokenising \text{} content
@@ -953,66 +967,76 @@ latex_dims <- function(tex, math_font = "", max_width = 0,
     # device.
     if (grepl("^[[:cntrl:]]*$", text)) {
       result <- c(0, 0.8, 1)
-      cache[[key]] <- result
+      if (cacheable) cache[[key]] <- result
       return(result)
     }
 
-    face <- .resolve_text_face(as.integer(font_style))
-
-    gp <- grid::gpar(fontsize = ref_size, fontface = face)
-    fam <- .resolve_text_family(as.integer(font_style), text_gp$fontfamily,
-                                font_family)
-    if (!is.null(fam)) {
-      gp$fontfamily <- fam
+    # A font that was loaded is measured from its own file, shaped (R/font-glyph.R),
+    # so no device is asked and the answer is the same on every one.
+    registered <- .measure_registered_run(text, font_style, font_family)
+    if (!is.null(registered)) {
+      if (cacheable) cache[[key]] <- registered
+      return(registered)
     }
 
-    # Ensure a graphics device is available for measurement
+    # Ensure a graphics device is available for measurement. A parse opens
+    # one for its whole length (.parse_latex_cached()), so this is a
+    # safety net.
     needs_dev <- grDevices::dev.cur() == 1L
     if (needs_dev) {
       grDevices::pdf(NULL)
       on.exit(grDevices::dev.off(), add = TRUE)
     }
 
-    # Carry the font settings on a throwaway textGrob rather than pushing a
-    # viewport. pushViewport() writes to the device's display list (6 records
-    # per push/pop), which makes a caller's device look like it holds a plot:
-    # knitr then snapshots that page as a spurious blank figure before the
-    # real plot's grid.newpage(). grob* queries below only read metrics.
-    tg <- grid::textGrob(text, gp = gp)
+    f <- font_for(as.integer(font_style), font_family)
+    tg <- f$grob
+    tg$label <- text
 
     # Measuring is per *character*, so a device that cannot resolve the
     # family -- base pdf() has no named families, only what pdfFonts()
     # declares -- would warn dozens of times for one label. Stay quiet
     # here: the same device warns again when the text is actually drawn,
     # which is the once-per-run, user-actionable copy of the message.
+    # The width is the whole string's, which kerning makes other than
+    # the sum of its characters'.
     w <- suppressWarnings(.measure_text_bigpts(tg, text, em = ref_size))
 
-    # Measure ascent and descent (with Windows/CJK locale fallback)
-    ad <- suppressWarnings(tryCatch({
-      if (has_ascent_fn) {
-        asc <- grid::convertHeight(
-          get("grobAscent", envir = asNamespace("grid"))(tg),
-          "bigpts", valueOnly = TRUE
-        )
-        desc <- grid::convertHeight(
-          get("grobDescent", envir = asNamespace("grid"))(tg),
-          "bigpts", valueOnly = TRUE
-        )
-      } else {
-        h <- grid::convertHeight(grid::grobHeight(tg), "bigpts", valueOnly = TRUE)
-        asc <- h * 0.8
-        desc <- h - asc
-      }
-      c(asc, desc)
-    }, error = function(e) {
-      # Approximate: 80% of font size for ascent, 20% for descent
-      c(ref_size * 0.8, ref_size * 0.2)
-    }))
+    # Measure ascent and descent
+    ad <- suppressWarnings(if (has_ascent_fn) {
+      # Characters, except in a string of several lines, where
+      # GEStrMetric() reads the first line's ascent and the last's
+      # descent instead.
+      per_char <- if (!grepl("\n", text, fixed = TRUE)) char_extent(f, text)
+      per_char %||% c(
+        grid::convertHeight(grob_ascent(tg), "bigpts", valueOnly = TRUE),
+        grid::convertHeight(grob_descent(tg), "bigpts", valueOnly = TRUE)
+      )
+    } else {
+      h <- grid::convertHeight(grid::grobHeight(tg), "bigpts", valueOnly = TRUE)
+      asc <- h * 0.8
+      c(asc, h - asc)
+    })
+    # Where the device cannot measure, approximate: 80% of the font size
+    # for ascent, 20% for descent.
+    if (anyNA(ad)) ad <- c(ref_size * 0.8, ref_size * 0.2)
     asc  <- ad[1]
     desc <- ad[2]
 
     result <- c(w / ref_size, asc / ref_size, (asc + desc) / ref_size)
-    cache[[key]] <- result
+    if (cacheable) cache[[key]] <- result
     result
+  }
+
+  # `font_family` is the family named by a \gmfontfamily span, passed in by
+  # TextLayout_R. Defaulted, so the two-argument calls that predate it --
+  # including register_text_measurer() users -- keep working.
+  #
+  # An error becomes an empty result, which TextLayout_R::getBounds()
+  # answers with its own width estimate. It has to be caught here: Rcpp
+  # hands an R error to C++ as the same jump as an interrupt, and
+  # getBounds() lets jumps through so that Ctrl-C stops the layout.
+  function(text, font_style, font_family = "") {
+    tryCatch(measure(text, font_style, font_family),
+             error = function(e) numeric(0))
   }
 }

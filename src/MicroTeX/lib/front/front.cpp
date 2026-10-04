@@ -1,0 +1,176 @@
+#include "front/front.h"
+
+#include <cctype>
+#include <utility>
+
+#include "core/formula.h"
+#include "front/diagnostics.h"
+#include "front/expander.h"
+#include "front/hooks.h"
+#include "front/lower.h"
+#include "front/parser.h"
+#include "front/spec.h"
+#include "macro/macro.h"
+#include "unimath/uni_symbol.h"
+#include "utils/exceptions.h"
+
+namespace microtex::front {
+
+Ast parseLatex(const std::string& latex, Mode mode, Diagnostics& diagnostics, bool lineBreaks,
+               bool paragraphs, std::uint32_t bodyStart, std::uint32_t bodyEnd, bool userMacros) {
+  ExpanderOptions eo;
+  eo.prelude = true;
+  eo.persistent = userMacros;
+  eo.recover = true;
+  eo.lex.blankLineIsPar = paragraphs;
+  eo.isBuiltinCommand = [](const std::string& name) { return findCommand(name) != nullptr; };
+  eo.isBuiltinEnvironment = [](const std::string& name) {
+    return findEnvironment(name) != nullptr;
+  };
+  Expander expander(latex, std::move(eo), diagnostics);
+  ParserOptions po;
+  po.startMode = mode;
+  po.lineEndsBreak = lineBreaks;
+  po.parBreaks = paragraphs;
+  po.bodyStart = bodyStart;
+  po.bodyEnd = bodyEnd;
+  po.isKnownName = [](const std::string& name) {
+    return Symbol::get(name.c_str()) != nullptr || Formula::isPredefined(name);
+  };
+  Ast ast;
+  Parser(expander, ast, diagnostics, std::move(po)).parse();
+  return ast;
+}
+
+namespace {
+
+Diagnostics& lastStore() {
+  static Diagnostics last;
+  return last;
+}
+
+/** A byte range of the input: [first, second). */
+using BodyRange = std::pair<std::uint32_t, std::uint32_t>;
+
+// Where the verbatim text that starts at `s[i]` (a backslash) ends: after its
+// \end{verbatim}, or after the closing delimiter of a \verb. `i` when none
+// starts there. An unclosed one runs to the end of the input; a \verb to the
+// end of its line.
+std::size_t verbatimEnd(const std::string& s, std::size_t i) {
+  static const std::string names[] = {"\\begin{verbatim}", "\\begin{verbatim*}"};
+  for (const std::string& open : names) {
+    if (s.compare(i, open.size(), open) != 0) continue;
+    const std::string close = "\\end{" + open.substr(7);
+    const std::size_t at = s.find(close, i + open.size());
+    return at == std::string::npos ? s.size() : at + close.size();
+  }
+  if (s.compare(i, 5, "\\verb") != 0) return i;
+  std::size_t j = i + 5;
+  if (j < s.size() && std::isalpha(static_cast<unsigned char>(s[j])) != 0) return i;  // \verbatim
+  if (j < s.size() && s[j] == '*') j++;
+  while (j < s.size() && s[j] == ' ') j++;
+  if (j >= s.size() || s[j] == '\n' || s[j] == '\r') return i;
+  const char delimiter = s[j++];
+  while (j < s.size() && s[j] != delimiter && s[j] != '\n' && s[j] != '\r') j++;
+  return j < s.size() && s[j] == delimiter ? j + 1 : j;
+}
+
+// The part of `latex` that a LaTeX file draws: from its \begin{document}
+// to the end of its \end{document}. Found as the lexer would find them --
+// outside `%` comments, and at the top level, outside braces. The whole
+// input when it has no \begin{document}.
+BodyRange documentBody(const std::string& s) {
+  static const std::string begin = "\\begin{document}";
+  static const std::string end = "\\end{document}";
+  BodyRange body{0, UINT32_MAX};
+  bool found = false;
+  int depth = 0;
+  for (std::size_t i = 0; i < s.size(); i++) {
+    const char c = s[i];
+    if (c == '%') {
+      while (i < s.size() && s[i] != '\n') i++;
+    } else if (c == '{') {
+      depth++;
+    } else if (c == '}') {
+      depth--;
+    } else if (c == '\\') {
+      // Verbatim text is no LaTeX: a \end{document} in it is its own.
+      const std::size_t skip = verbatimEnd(s, i);
+      if (skip != i) {
+        i = skip - 1;
+      } else if (depth == 0 && !found && s.compare(i, begin.size(), begin) == 0) {
+        body.first = static_cast<std::uint32_t>(i);
+        found = true;
+        i += begin.size() - 1;
+      } else if (depth == 0 && found && s.compare(i, end.size(), end) == 0) {
+        body.second = static_cast<std::uint32_t>(i + end.size());
+        break;
+      } else {
+        i++;  // what a backslash escapes: `\%`, `\{`, `\\`
+      }
+    }
+  }
+  return found ? body : BodyRange{0, UINT32_MAX};
+}
+
+}  // namespace
+
+void buildModern(const std::string& latex, InputMode mode, Formula& formula) {
+  lastStore() = Diagnostics();
+  Diagnostics diags;
+  const bool mixed = mode == InputMode::mixed;
+  const bool document = mode == InputMode::document;
+  // Both prose modes start in text and are laid out as rows; they differ in
+  // what breaks a row -- a line end in mixed, a blank line in a document.
+  const bool prose = mixed || document;
+  // A whole LaTeX file: its preamble is read for its definitions and not
+  // drawn, as LaTeX does, and what follows \end{document} is not read.
+  // Package settings a grob cannot honour say nothing about it.
+  const BodyRange body = prose ? documentBody(latex) : BodyRange{0, UINT32_MAX};
+  const Ast ast = parseLatex(latex, prose ? Mode::text : Mode::math, diags, mixed, document,
+                             body.first, body.second);
+  // A capacity ran out: what was read is not what the input means.
+  if (const Diagnostic* e = diags.firstError()) throw ex_parse(e->message);
+  lowerInto(ast, formula, diags, prose, document);
+  lastStore() = std::move(diags);
+}
+
+const Diagnostics& lastDiagnostics() {
+  return lastStore();
+}
+
+namespace {
+
+ImageResolver& resolverStore() {
+  static ImageResolver resolver;
+  return resolver;
+}
+
+}  // namespace
+
+void setImageResolver(ImageResolver resolver) {
+  resolverStore() = std::move(resolver);
+}
+
+const ImageResolver& imageResolver() {
+  return resolverStore();
+}
+
+namespace {
+
+FontResolver& fontResolverStore() {
+  static FontResolver resolver;
+  return resolver;
+}
+
+}  // namespace
+
+void setFontResolver(FontResolver resolver) {
+  fontResolverStore() = std::move(resolver);
+}
+
+const FontResolver& fontResolver() {
+  return fontResolverStore();
+}
+
+}  // namespace microtex::front

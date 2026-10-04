@@ -18,9 +18,9 @@ df <- data.frame(
   col = c("red", "blue", "green")
 )
 
-ggplot(df, aes(x, y, 
-               label = eq, 
-               colour = col, 
+ggplot(df, aes(x, y,
+               label = eq,
+               colour = col,
                size = c(14, 18, 14))) +
   geom_latex() +
   scale_colour_identity() +
@@ -47,6 +47,25 @@ ggplot(mtcars, aes(wt, mpg)) +
   geom_smooth(method = "lm", se = FALSE) +
   annotate("latex", x = 4, y = 30, label = eq_label, size = 12) +
   theme_minimal()
+
+## ----device-math, out.width="70%"---------------------------------------------
+latex_options(device_math = TRUE)
+
+ggplot(df, aes(x, y,
+               label = eq,
+               colour = col,
+               size = c(14, 18, 14))) +
+  geom_text(size.unit = "pt") +
+  scale_colour_identity() +
+  scale_size_identity() +
+  labs(
+    x = r"($\beta_1 \cdot x + \beta_0$)",
+    y = r"($\mathrm{mpg}$)"
+  ) +
+  theme(axis.title = element_text(size = 14))
+
+## ----device-math-off, include = FALSE-----------------------------------------
+latex_options(device_math = FALSE)
 
 ## ----markdown, out.width="70%"------------------------------------------------
 df <- data.frame(

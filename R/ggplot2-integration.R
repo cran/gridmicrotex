@@ -12,9 +12,8 @@
 
 #' A ggplot2 geom for LaTeX math labels
 #'
-#' Renders LaTeX math expressions as native grid grobs within a ggplot2 plot.
-#' Each label is parsed and laid out by MicroTeX, producing resolution-independent
-#' vector output.
+#' Like [ggplot2::geom_text()], with labels written in LaTeX. The `$`
+#' signs are optional. `annotate("latex", ...)` adds a single label.
 #'
 #' @section Aesthetics:
 #' \code{geom_latex()} understands the following aesthetics (required aesthetics
@@ -22,27 +21,25 @@
 #' \itemize{
 #'   \item \strong{\code{x}}
 #'   \item \strong{\code{y}}
-#'   \item \strong{\code{label}} — LaTeX math string
-#'   \item \code{size} — font size in points (default: 11)
-#'   \item \code{colour} — text colour (default: \code{"black"})
-#'   \item \code{angle} — rotation angle in degrees (default: 0)
-#'   \item \code{hjust} — horizontal justification, 0–1 (default: 0.5)
-#'   \item \code{vjust} — vertical justification, 0–1 (default: 0.5)
-#'   \item \code{alpha} — transparency (default: 1)
+#'   \item \strong{\code{label}}: LaTeX string
+#'   \item \code{size}: font size in points (default: 11)
+#'   \item \code{colour}: text colour (default: \code{"black"})
+#'   \item \code{angle}: rotation angle in degrees (default: 0)
+#'   \item \code{hjust}: horizontal justification, 0-1 (default: 0.5)
+#'   \item \code{vjust}: vertical justification, 0-1 (default: 0.5)
+#'   \item \code{alpha}: transparency (default: 1)
 #' }
 #'
 #' @inheritParams ggplot2::layer
 #' @inheritParams latex_grob
-#' @param fontsize Default font size in points. Overridden by the \code{size}
-#'   aesthetic if mapped.
-#' @param math_font Name of the math font to use (e.g., \code{"stix"}).
-#' @param lineheight Multi-line height multiplier (default 1.2), matching
-#'   \code{grid::gpar()} semantics.
-#' @param max_width Maximum width in big points for automatic line
-#'   wrapping (default: 0, no wrapping).
-#' @param na.rm If \code{FALSE}, the default, missing values are removed with
-#'   a warning. If \code{TRUE}, missing values are silently removed.
-#' @param ... Other arguments passed to \code{\link[ggplot2]{layer}}.
+#' @param fontsize Font size in points, unless `size` is mapped.
+#' @param math_font Math font, such as `"stix"`.
+#' @param lineheight Line spacing (default 1.2).
+#' @param max_width Width in big points at which lines wrap. `0`, the
+#'   default, does not wrap.
+#' @param na.rm If `FALSE` (default), missing values are removed with a
+#'   warning; if `TRUE`, silently.
+#' @param ... Passed to [ggplot2::layer()].
 #'
 #' @return A ggplot2 layer.
 #' @export
@@ -53,7 +50,7 @@
 #'   library(ggplot2)
 #'   df <- data.frame(
 #'     x = 1:3, y = 1:3,
-#'     eq = c("x^2", "\\frac{a}{b}", "\\sum_{i=1}^n x_i")
+#'     eq = c("$x^2$", "$\\frac{a}{b}$", "$\\sum_{i=1}^n x_i$")
 #'   )
 #'   ggplot(df, aes(x, y, label = eq)) + geom_latex()
 #'
@@ -67,18 +64,22 @@ geom_latex <- function(mapping = NULL, data = NULL, stat = "identity",
                        position = "identity", ...,
                        fontsize = 11, math_font = "",
                        lineheight = 1.2, max_width = 0,
-                       input_mode = c("mixed", "math"),
+                       input_mode = c("mixed", "math", "document"),
                        render_mode = c("typeface", "path"),
                        na.rm = FALSE, show.legend = NA,
                        inherit.aes = TRUE) {
-  .apply_opts("math_font", "render_mode", "input_mode")
-  render_mode <- match.arg(render_mode)
-  input_mode <- match.arg(input_mode)
   if (!requireNamespace("ggplot2", quietly = TRUE)) {
     stop("Package 'ggplot2' is required for geom_latex(). ",
          "Please install it with install.packages('ggplot2').",
          call. = FALSE)
   }
+  # Only what the caller gave: latex_grob() fills the rest from
+  # latex_options() when the plot is drawn, as it does for annotate("latex"),
+  # which never comes through here. Checked now, so a typo fails early.
+  given <- list()
+  if (!missing(math_font)) given$math_font <- .check_math_font(math_font)
+  if (!missing(input_mode)) given$input_mode <- match.arg(input_mode)
+  if (!missing(render_mode)) given$render_mode <- match.arg(render_mode)
 
   ggplot2::layer(
     geom = GeomLatex,
@@ -88,16 +89,9 @@ geom_latex <- function(mapping = NULL, data = NULL, stat = "identity",
     position = position,
     show.legend = show.legend,
     inherit.aes = inherit.aes,
-    params = list(
-      fontsize = fontsize,
-      math_font = math_font,
-      lineheight = lineheight,
-      max_width = max_width,
-      input_mode = input_mode,
-      render_mode = render_mode,
-      na.rm = na.rm,
-      ...
-    )
+    params = c(list(fontsize = fontsize, lineheight = lineheight,
+                    max_width = max_width, na.rm = na.rm),
+               given, list(...))
   )
 }
 
@@ -114,29 +108,19 @@ GeomLatex <- NULL
 
 #' A ggplot2 theme element for LaTeX text
 #'
-#' Use this as a theme element for axis titles, axis labels, plot titles,
-#' or any other text element in a ggplot2 theme. The text string is parsed
-#' as LaTeX math and rendered via MicroTeX.
-#'
-#' Dollar signs (\code{$...$}) in the label text are stripped automatically
-#' so that both \code{"\\frac{a}{b}"} and \code{"$\\frac{a}{b}$"} work.
-#'
-#' This element is an S7 subclass of \code{ggplot2::element_text}, so it
-#' inherits all standard text properties (size, colour, hjust, etc.) from
-#' the theme and supports \code{merge_element()} correctly.
+#' A theme element that renders text, such as an axis or plot title, as
+#' LaTeX. The `$` signs are optional. It takes the same settings as
+#' [ggplot2::element_text()] and inherits from the theme like it.
 #'
 #' @inheritParams latex_grob
-#' @param fontsize Convenience alias for \code{size}; when supplied,
-#'   it is forwarded to \code{ggplot2::element_text()} as the text size
-#'   in points. If \code{NULL} (default), the theme's inherited size is
-#'   used.
-#' @param lineheight Multi-line height multiplier (default 1.2), matching
-#'   \code{grid::gpar()} semantics.
-#' @param ... Additional arguments passed to \code{ggplot2::element_text()}
-#'   (e.g., \code{size}, \code{colour}, \code{hjust}).
+#' @param fontsize Font size in points. `NULL` (default) uses the theme's
+#'   size.
+#' @param lineheight Line spacing (default 1.2).
+#' @param ... Passed to [ggplot2::element_text()], such as `colour` or
+#'   `hjust`.
 #'
-#' @return An S7 object of class \code{element_latex}, inheriting from
-#'   \code{ggplot2::element_text}.
+#' @return A theme element of class `element_latex`, a kind of
+#'   `element_text`.
 #' @export
 #'
 #' @examples
@@ -150,9 +134,10 @@ GeomLatex <- NULL
 #' }
 element_latex <- function(math_font = "", fontsize = NULL,
                          lineheight = 1.2, max_width = 0,
-                         input_mode = c("mixed", "math"),
+                         input_mode = c("mixed", "math", "document"),
                          render_mode = c("typeface", "path"), ...) {
   .apply_opts("math_font", "render_mode", "input_mode")
+  .check_math_font(math_font)
   render_mode <- match.arg(render_mode)
   input_mode <- match.arg(input_mode)
   if (!requireNamespace("ggplot2", quietly = TRUE)) {
@@ -180,6 +165,37 @@ element_latex <- function(math_font = "", fontsize = NULL,
 
 # Placeholder — replaced in .onLoad_ggplot2() with the real S7 constructor
 .element_latex_class <- NULL
+
+# The grobs of a GeomLatex or GeomMarkdown panel, one per row: `make`
+# ("latex_grob" or "markdown_grob", by name so an error's call stays
+# readable) with the row's label as its `text_arg`. `set` holds the layer's
+# settings, NULL where the caller gave none: those are left out, so the
+# grob fills them from latex_options() when it is drawn, whether the layer
+# came from geom_latex() or annotate("latex").
+.label_panel_grobs <- function(data, panel_params, coord, make, text_arg,
+                               lineheight, max_width, set) {
+  coords <- coord$transform(data, panel_params)
+  set <- Filter(Negate(is.null), set)
+  grobs <- lapply(seq_len(nrow(coords)), function(i) {
+    row <- coords[i, ]
+    if (is.na(row$label) || !nzchar(row$label)) return(grid::nullGrob())
+    # A mapped alpha can be NA, which ggplot2 draws opaque.
+    col <- if (isTRUE(row$alpha < 1)) {
+      grDevices::adjustcolor(row$colour, alpha.f = row$alpha)
+    } else {
+      row$colour
+    }
+    args <- list(row$label,
+                 x = grid::unit(row$x, "npc"), y = grid::unit(row$y, "npc"),
+                 hjust = row$hjust, vjust = row$vjust,
+                 rot = row$angle %||% 0, max_width = max_width,
+                 gp = grid::gpar(col = col, fontsize = row$size,
+                                 lineheight = lineheight))
+    names(args)[1] <- text_arg
+    do.call(make, c(args, set))
+  })
+  do.call(grid::gList, grobs)
+}
 
 # --------------------------------------------------------------------------
 # .onLoad_ggplot2() — called from .onLoad in zzz.R
@@ -215,40 +231,13 @@ element_latex <- function(math_font = "", fontsize = NULL,
     },
 
     draw_panel = function(data, panel_params, coord, fontsize = 11,
-                          math_font = "", lineheight = 1.2, max_width = 0,
-                          input_mode = "mixed",
-                          render_mode = "typeface",
+                          math_font = NULL, lineheight = 1.2, max_width = 0,
+                          input_mode = NULL, render_mode = NULL,
                           na.rm = FALSE) {
-      coords <- coord$transform(data, panel_params)
-
-      grobs <- lapply(seq_len(nrow(coords)), function(i) {
-        row <- coords[i, ]
-
-        if (is.na(row$label) || !nzchar(row$label)) return(grid::nullGrob())
-
-        fs <- row$size
-        col <- if (!is.null(row$alpha) && row$alpha < 1) {
-          grDevices::adjustcolor(row$colour, alpha.f = row$alpha)
-        } else {
-          row$colour
-        }
-
-        latex_grob(
-          tex = row$label,
-          x = grid::unit(row$x, "npc"),
-          y = grid::unit(row$y, "npc"),
-          hjust = row$hjust,
-          vjust = row$vjust,
-          rot = row$angle %||% 0,
-          math_font = math_font,
-          max_width = max_width,
-          input_mode = input_mode,
-          render_mode = render_mode,
-          gp = grid::gpar(col = col, fontsize = fs, lineheight = lineheight)
-        )
-      })
-
-      do.call(grid::gList, grobs)
+      .label_panel_grobs(data, panel_params, coord, "latex_grob", "tex",
+                         lineheight, max_width,
+                         list(math_font = math_font, input_mode = input_mode,
+                              render_mode = render_mode))
     }
   )
 
@@ -310,16 +299,18 @@ element_latex <- function(math_font = "", fontsize = NULL,
   max_width   <- element@max_width   %||% 0
   input_mode  <- element@input_mode  %||% "mixed"
   render_mode <- element@render_mode %||% "typeface"
+  margin      <- margin %||% element@margin
+  m           <- .margin_args(margin, margin_x, margin_y)
 
   gp <- grid::gpar(col = colour, fontsize = fontsize, lineheight = lineheight)
   if (!is.null(family) && nzchar(family)) gp$fontfamily <- family
   if (!is.null(face)   && nzchar(face))   gp$fontface   <- face
 
   # In math mode, strip enclosing $...$ that users add by analogy with
-  # plotmath-style labels. In text mode, $ toggles math sub-spans, so
-  # leave them intact.
+  # plotmath-style labels. In a label or a document, $ toggles math
+  # sub-spans, so leave them intact.
   strip_dollars <- function(s) {
-    if (input_mode == "mixed") s else gsub("^\\$|\\$$", "", s)
+    if (input_mode == "math") gsub("^\\$|\\$$", "", s) else s
   }
 
   # When x/y aren't supplied, anchor at the rotation-adjusted just so the
@@ -332,13 +323,14 @@ element_latex <- function(math_font = "", fontsize = NULL,
     label <- strip_dollars(label)
     if (is.null(x)) x <- grid::unit(default_just$hjust, "npc")
     if (is.null(y)) y <- grid::unit(default_just$vjust, "npc")
-    return(latex_grob(
-      tex = label, x = x, y = y,
+    xy <- .margin_shift(x, y, default_just, margin, m)
+    return(.margin_wrap(latex_grob(
+      tex = label, x = xy$x, y = xy$y,
       hjust = hjust, vjust = vjust, rot = angle,
       math_font = math_font, max_width = max_width,
       input_mode = input_mode, render_mode = render_mode,
       gp = gp
-    ))
+    ), margin, m))
   }
 
   # Multiple labels (axis tick labels) — render a gTree of grobs.
@@ -346,6 +338,11 @@ element_latex <- function(math_font = "", fontsize = NULL,
   n <- length(label)
   if (is.null(x)) x <- grid::unit(rep(default_just$hjust, n), "npc")
   if (is.null(y)) y <- grid::unit(rep(default_just$vjust, n), "npc")
+  if (!inherits(x, "unit")) x <- grid::unit(x, "npc")
+  if (!inherits(y, "unit")) y <- grid::unit(y, "npc")
+  xy <- .margin_shift(x, y, default_just, margin, m)
+  x <- xy$x
+  y <- xy$y
 
   grobs <- grid::gList()
   for (i in seq_len(n)) {
@@ -360,8 +357,37 @@ element_latex <- function(math_font = "", fontsize = NULL,
       name = paste0("ticklabel.", i)
     ))
   }
-  grid::gTree(children = grobs, name = "axis.latex.labels",
-              cl = "gridmicrotex_labels")
+  .margin_wrap(grid::gTree(children = grobs, name = "axis.latex.labels",
+                           cl = "gridmicrotex_labels"), margin, m)
+}
+
+# ggplot2 reserves a text element's margin by asking the grob for a size
+# that includes it, and places the text inside that cell; this mirrors
+# ggplot2:::titleGrob. `x` and `y` are the anchor (unit vectors), `just`
+# the rotation-adjusted justification the anchor was chosen with.
+.margin_args <- function(margin, margin_x, margin_y) {
+  margin_x <- isTRUE(margin_x)
+  margin_y <- isTRUE(margin_y)
+  ok <- grid::is.unit(margin) && length(margin) == 4L && (margin_x || margin_y)
+  list(on = ok, x = ok && margin_x, y = ok && margin_y)
+}
+
+.margin_shift <- function(x, y, just, margin, m) {
+  if (m$x) x <- x - margin[2] * just$hjust + margin[4] * (1 - just$hjust)
+  if (m$y) y <- y - margin[1] * just$vjust + margin[3] * (1 - just$vjust)
+  list(x = x, y = y)
+}
+
+.margin_wrap <- function(grob, margin, m) {
+  if (!m$on) return(grob)
+  w <- grid::grobWidth(grob)
+  h <- grid::grobHeight(grob)
+  widths <- if (m$x) grid::unit.c(margin[4], w, margin[2]) else
+    grid::unit(1, "null")
+  heights <- if (m$y) grid::unit.c(margin[1], h, margin[3]) else
+    grid::unit(1, "null")
+  grid::gTree(children = grid::gList(grob), widths = widths,
+              heights = heights, cl = "titleGrob")
 }
 
 # Report the extent of a bundle of tick-label grobs.

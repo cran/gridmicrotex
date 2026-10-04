@@ -3,10 +3,12 @@
 
 #include "atom/atom.h"
 #include "atom/atom_char.h"
+#include "atom/atom_row.h"
 #include "atom/atom_space.h"
 #include "box/box_group.h"
 #include "box/box_single.h"
 #include "env/units.h"
+#include "graphic/font_style.h"
 
 namespace microtex {
 
@@ -73,33 +75,60 @@ private:
   // Fixed column widths from `p{len}` / `m{len}` / `b{len}`. A column
   // listed here is wrapped to that measure instead of sizing to content.
   std::map<int, Dimen> _colWidths;
+  // `X` columns (tabularx's): they share the text width the other columns
+  // leave, and wrap to it as p{} does. Without a text width they are `l`.
+  std::vector<int> _fillCols;
+  // How the lines of a paragraph column (p{}, X) are aligned, from a
+  // `>{\centering}` or `>{\raggedleft}` before it; left when not here.
+  std::map<int, Alignment> _lineAligns;
+  // The style a column's cells are set in, from a `>{\displaystyle}` (or
+  // \textstyle, \scriptstyle, \scriptscriptstyle) before it.
+  std::map<int, TexStyle> _colStyles;
+  // The font a column's cells are set in, from a `>{\bfseries}` before it, and
+  // what follows each of them, from a `<{...}` after it.
+  std::map<int, FontStyle> _colFonts;
+  std::map<int, sptr<Atom>> _colSuffixes;
 
   MatrixType _matType;
   bool _isPartial;
   bool _spaceAround;
+  // The room an equation's numbers take at each side of an align, so that
+  // the display stays centred on the page and clear of them. Set by
+  // createBoxInner() before the columns are spaced.
+  float _tagReserve = 0;
+  // A table's own width, from tabular*{w} and tabularx{w}: tabularx's X
+  // columns share it, and tabular* spreads its columns across it.
+  Dimen _tableWidth;
+  bool _spread = false;
 
   void parsePositions(std::string opt, std::vector<Alignment>& lpos);
+
+  Alignment lineAlign(int col) const;
+
+  /** The box of a cell of column `col`, in the style the column asks for. */
+  sptr<Box> cellBox(const sptr<Atom>& atom, int col, Env& env) const;
 
   sptr<Box> generateMulticolumn(
     Env& env,
     const sptr<Box>& b,
-    const float* hsep,
-    const float* colWidth,
+    const std::vector<float>& hsep,
+    const std::vector<float>& colWidth,
     int i,
     int j
   );
 
   static void recalculateLine(
     int rows,
-    sptr<Box>** boxarr,
+    std::vector<std::vector<sptr<Box>>>& boxarr,
     std::vector<sptr<Atom>>& multiRows,
-    float* height,
-    float* depth,
+    std::vector<float>& height,
+    std::vector<float>& depth,
     float drt,
     float vspace
   );
 
-  float* getColumnSep(Env& env, float width);
+  /** The space before each column and after the last: `cols + 1` values. */
+  std::vector<float> getColumnSep(Env& env, float width);
 
   void applyCell(WrapperBox& box, int i, int j);
 
@@ -108,6 +137,10 @@ private:
 public:
   // The color to draw the rule of the matrix
   static color LINE_COLOR;
+
+  /** Forget the column types defined and the rule color set, for a new
+   *  document. */
+  static void resetDefinitions();
 
   static SpaceAtom _hsep, _semihsep, _vsep_in, _vsep_ext_top, _vsep_ext_bot;
 
@@ -128,6 +161,13 @@ public:
 
   sptr<Box> createBox(Env& env) override;
 
+  /** The width of `tabular*` (`spread`: its columns take up what the text
+   *  leaves of it) or `tabularx` (its X columns do). */
+  void setTableWidth(const Dimen& width, bool spread) {
+    _tableWidth = width;
+    _spread = spread;
+  }
+
   static void defineColumnSpecifier(const std::string& rep, const std::string& spe);
 };
 
@@ -139,6 +179,8 @@ private:
 
 public:
   float _height, _shift;
+  // Dashes, not a line (the `:` of a column specification).
+  bool _dashed = false;
 
   VlineAtom() = delete;
 
@@ -224,8 +266,14 @@ public:
 
   MultiRowAtom() = delete;
 
+  // An argument that could not be built is null: an empty cell then. The
+  // row count is kept where the row arithmetic (`r + n`, abs()) cannot
+  // overflow; a table has far fewer rows than that.
   MultiRowAtom(int n, const std::string& option, const sptr<Atom>& rows)
-      : _rows(rows), _i(0), _j(0), _n(n == 0 ? 1 : n) {}
+      : _rows(rows != nullptr ? rows : sptrOf<RowAtom>()),
+        _i(0),
+        _j(0),
+        _n(n == 0 ? 1 : std::max(-(1 << 20), std::min(n, 1 << 20))) {}
 
   inline void setRowColumn(int r, int c) {
     _i = r;

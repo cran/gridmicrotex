@@ -102,6 +102,10 @@ private:
   float _sx, _sy;
 
 public:
+  /** The reach of a size declaration (\large), not a box as \scalebox's
+   *  is: its text breaks across lines (DecorBox::_openable). */
+  bool _declaration = false;
+
   ScaleAtom() = delete;
 
   ScaleAtom(const sptr<Atom>& base, float sx, float sy) noexcept
@@ -130,8 +134,15 @@ class HlineAtom : public Atom {
 private:
   float _width, _shift;
   float _thicknessScale;
+  // A thickness of its own (booktabs' \specialrule), used when a unit is set.
+  float _thickness = 0.f;
+  UnitType _thicknessUnit = UnitType::none;
   int _colStart, _colEnd;
   color _color;
+  // Draws nothing, and leaves the thickness as space (\addlinespace).
+  bool _blank = false;
+  // Dashes, not a line (\hdashline).
+  bool _dashed = false;
 
 public:
   HlineAtom() noexcept
@@ -142,11 +153,20 @@ public:
 
   inline void setWidth(float w) { _width = w; }
 
+  inline void setDashed(bool d) { _dashed = d; }
+
   inline void setShift(float s) { _shift = s; }
 
   inline void setColor(color c) { _color = c; }
 
   inline void setThicknessScale(float s) { _thicknessScale = s; }
+
+  inline void setBlank(bool blank) { _blank = blank; }
+
+  inline void setThickness(float value, UnitType unit) {
+    _thickness = value;
+    _thicknessUnit = unit;
+  }
 
   /** 0-indexed inclusive column range; -1 (the default) means full width. */
   inline void setColumnRange(int s, int e) { _colStart = s; _colEnd = e; }
@@ -154,26 +174,6 @@ public:
   inline int colStart() const { return _colStart; }
 
   inline int colEnd() const { return _colEnd; }
-
-  sptr<Box> createBox(Env& env) override;
-};
-
-/** An atom representing a cumulative scripts atom */
-class CumulativeScriptsAtom : public Atom {
-private:
-  sptr<Atom> _base;
-  sptr<RowAtom> _sup, _sub;
-
-public:
-  CumulativeScriptsAtom() = delete;
-
-  CumulativeScriptsAtom(const sptr<Atom>& base, const sptr<Atom>& sub, const sptr<Atom>& sup);
-
-  void addSuperscript(const sptr<Atom>& sup);
-
-  void addSubscript(const sptr<Atom>& sub);
-
-  sptr<Atom> getScriptsAtom() const;
 
   sptr<Box> createBox(Env& env) override;
 };
@@ -218,8 +218,14 @@ public:
    */
   static color getColor(std::string name);
 
+  /** Whether `name` is a colour that is defined: one of the names, not a guess. */
+  static bool hasName(std::string name);
+
   /** Define a color with given name */
   static void defineColor(const std::string& name, color c);
+
+  /** Forget the colors defined, for a new document. */
+  static void resetDefinitions();
 };
 
 /** An atom representing another atom that should be drawn invisibly */

@@ -16,9 +16,24 @@ grid.latex(r"($\frac{\textcolor{red}{-b} \pm \sqrt{b^2 - 4ac}}{2a}$)")
 ## ----modes, fig.height=1.2, fig.width=3.2, out.width="45%"--------------------
 grid.newpage()
 grid.latex(r"(Famous: $E = mc^2$)",
-           x = 0.05, y = 0.7, hjust = 0, )
+           x = 0.05, y = 0.7, hjust = 0)
 grid.latex(r"(\text{Famous: } E = mc^2)", input_mode = "math",
-           x = 0.05, y = 0.3, hjust = 0, )
+           x = 0.05, y = 0.3, hjust = 0)
+
+## ----malformed, fig.height=0.7, fig.width=5, out.width="55%"------------------
+grid.newpage()
+grid.latex(r"(Area $\pi r^2$, see \nosuchcommand{here})")
+
+## ----base-quick, fig.height=3.6, fig.width=6, out.width="70%"-----------------
+latex_options(device_math = TRUE)
+
+plot(1:10, (1:10)^2,
+     main = r"(Slope $\hat{\beta}_1 = \sum_{i=1}^{n} x_i^2$)",
+     xlab = r"($x$)", ylab = r"($\frac{y}{2}$)")
+text(3, 80, r"($\int_0^\infty e^{-x^2}\,dx$)", col = "steelblue")
+
+## ----base-quick-off, include = FALSE------------------------------------------
+latex_options(device_math = FALSE)
 
 ## ----showcase-table, fig.height = 3, fig.width = 8, out.width="70%"-----------
 grid.newpage()
@@ -41,7 +56,7 @@ grid.latex(r"(
   \multicolumn{4}{|c|}{\text{Table Foot}}\\
   \hline
 \end{array}
-)", )
+)")
 
 ## ----showcase-equation, fig.height = 9, fig.width = 9, out.width="70%"--------
 grid.newpage()
@@ -107,7 +122,6 @@ g <- latex_grob(r"($a^2 + b\mark{term}^2 \mark{equals}= c^2$)",
 grid.newpage()
 grid.draw(g)
 
-# The "=" sign, pointed at from above.
 mk_eq <- grobMark(g, "equals")
 grid.segments(mk_eq$x, mk_eq$y + unit(15, "mm"),
               mk_eq$x, mk_eq$y + unit(3, "mm"),
@@ -116,8 +130,6 @@ grid.segments(mk_eq$x, mk_eq$y + unit(15, "mm"),
 grid.text("equals", x = mk_eq$x, y = mk_eq$y + unit(18, "mm"),
           gp = gpar(col = "red"))
 
-# The b^2 term, from below -- the mark sits at the end of the term,
-# including the superscript's smaller scale.
 mk_bsq <- grobMark(g, "term")
 grid.segments(mk_bsq$x - unit(6, "mm"), mk_bsq$y - unit(15, "mm"),
               mk_bsq$x - unit(2, "mm"), mk_bsq$y - unit(3, "mm"),
@@ -172,15 +184,8 @@ grid.circle(r = 0.35, gp = gpar(fill = "steelblue", col = NA))
 dev.off()
 
 grid.newpage()
-grid.latex(sprintf(r"(\text{before }\includegraphics[width=1in]{%s}\text{ after})", fig),
-           input_mode = "math", gp = gpar(fontsize = 20))
-
-## ----img-raise, fig.height = 1.5, fig.width = 4.5, out.width = "70%"----------
-icon <- sprintf(r"(\includegraphics[width=14bp]{%s})", fig)
-grid.newpage()
-grid.latex(sprintf(r"(\text{baseline }%s\text{, raised }\raisebox{4bp}{%s})",
-                   icon, icon),
-           input_mode = "math", gp = gpar(fontsize = 20))
+grid.latex(sprintf(r"(before \includegraphics[width=1in]{%s} after)", fig),
+           gp = gpar(fontsize = 20))
 
 ## ----img-caption, fig.height = 1.4, fig.width = 3, out.width = "45%"----------
 logo <- system.file("img", "Rlogo.png", package = "png")
@@ -189,9 +194,6 @@ grid.latex(sprintf(r"(\begin{array}{c}
   \includegraphics[width=0.6in]{%s}\\
   \caption{Figure 1: the R logo}
 \end{array})", logo), gp = gpar(fontsize = 11))
-
-## ----fonts-list---------------------------------------------------------------
-available_math_fonts()
 
 ## ----fonts, fig.height=1.5, fig.width=3.4, out.width="60%"--------------------
 formula <- r"(Theorem: $\int_0^1 f(x)\,dx \geq 0$)"
@@ -206,27 +208,43 @@ grid.latex(formula, math_font = "stix",
            gp = gpar(fontfamily = "serif"))
 upViewport(2)
 
-## ----gmfontfamily, fig.height=0.8, fig.width=4.5, out.width="85%", dev = "ragg_png", dev.args = list()----
+## ----textrm, fig.height=0.8, fig.width=4.5, out.width="85%", dev = "ragg_png", dev.args = list()----
 grid.newpage()
 grid.latex(
-  r"(\textsf{sans \textrm{body} sans} \quad \gmfontfamily{mono}{mono})",
+  r"(\textsf{sans \textrm{body} sans} \quad \texttt{mono})",
   gp = gpar(fontfamily = "serif")
 )
+
+## ----load-font, fig.height=0.8, fig.width=4.5, out.width="85%"----------------
+# A font file of your own, here the bundled Lete Sans Math
+otf <- system.file("fonts", "LeteSansMath.otf", package = "gridmicrotex")
+load_font(otf, name = "My Font", bold = otf)
+
+grid.newpage()
+grid.latex(r"(\setmainfont{My Font} body, \textbf{bold} and
+          {\fontspec{STIX Two Math} another font})")
+
+## ----load-installed-font, eval=FALSE------------------------------------------
+# unique(systemfonts::system_fonts()$family)   # what is installed
+# 
+# load_font("Georgia")                          # registered as "Georgia"
+# latex_options(main_font = "Georgia")
+# grid.latex(r"(Text in \textbf{Georgia} and $x^2$)")
 
 ## ----dims---------------------------------------------------------------------
 latex_dims(r"(\frac{a}{b})", gp = gpar(fontsize = 20))
 
 ## ----options, eval=FALSE------------------------------------------------------
-# latex_options(math_font = "stix", render_mode = "typeface")
-# latex_options()        # query
-# reset_latex_options()  # back to built-in defaults
+# latex_options(math_font = "stix")
+# latex_options()        # show the current settings
+# reset_latex_options()  # back to the defaults
 
 ## ----macros, fig.height=0.7, fig.width=3, out.width="50%"---------------------
 define_macro("RR", r"(\mathbb{R})")
 define_macro("eps", r"(\varepsilon)")
 
 grid.newpage()
-grid.latex(r"(\forall \eps > 0, \eps \in \RR)")
+grid.latex(r"($\forall \eps > 0, \eps \in \RR$)")
 
 clear_macros()
 
@@ -234,26 +252,34 @@ clear_macros()
 grid.newpage()
 grid.latex(
   r"(\def\norm#1{\left\lVert #1 \right\rVert}
-      \norm{\vec{v}} = \sqrt{\langle \vec{v}, \vec{v} \rangle})"
+      $\norm{\vec{v}} = \sqrt{\langle \vec{v}, \vec{v} \rangle}$)"
 )
-
-## ----cache, eval=FALSE--------------------------------------------------------
-# latex_cache_info()       # size / max_size / hits / misses
-# latex_cache_limit(1024)  # LRU capacity; 0 disables caching
-# latex_cache_clear()      # wipe (e.g. after re-loading fonts)
 
 ## ----debug, fig.height=1, fig.width=3, out.width="60%"------------------------
 grid.newpage()
 grid.latex(r"($x^{2} + y_{i}$)", debug = TRUE)
 
-## ----lists, fig.height=1.4, fig.width=3, out.width="45%"----------------------
+## ----tikzcd, fig.height = 1.6, fig.width = 2.6, out.width = "40%"-------------
+sq <- r"(\begin{tikzcd}
+A \arrow[r, "f"] \arrow[d, "g"'] \arrow[dr, dashed] & B \arrow[d, "h"] \\
+C \arrow[r, hook, "k"'] & D
+\end{tikzcd})"
 grid.newpage()
-grid.latex(r"(\begin{enumerate}
-  \item e^{i\pi} + 1 = 0
-  \item \begin{itemize}
-          \item \alpha \item \beta
-        \end{itemize}
-\end{enumerate})", gp = gpar(fontsize = 20))
+grid.latex(sq, x = 0.5, y = 0.5, gp = gpar(fontsize = 14))
+
+## ----cd, fig.height = 1.6, fig.width = 5.2, out.width = "70%"-----------------
+cd <- r"(\begin{CD}
+A @>f>> B \\
+@VgVV @VVhV \\
+C @>>k> D
+\end{CD})"
+bent <- r"(\begin{tikzcd}[column sep=large]
+A \arrow[r, "f", bend left] \arrow[r, "g"', bend right]
+  & B \arrow[r, two heads, mapsto] & C
+\end{tikzcd})"
+grid.newpage()
+grid.latex(cd, x = 0.2, y = 0.5, gp = gpar(fontsize = 14))
+grid.latex(bent, x = 0.68, y = 0.5, gp = gpar(fontsize = 14))
 
 ## ----pasted, fig.height = 1.1, fig.width = 3.2, out.width = "55%"-------------
 snippet <- r"(
@@ -273,5 +299,30 @@ Slope & 0.42 & 0.001 \\
 )"
 
 grid.newpage()
-grid.latex(snippet, input_mode = "mixed", gp = gpar(fontsize = 11))
+grid.latex(snippet, gp = gpar(fontsize = 11))
+
+## ----kable, fig.height = 1.5, fig.width = 4.5, out.width = "65%"--------------
+tab <- knitr::kable(head(mtcars[, 1:4], 3), format = "latex",
+                    booktabs = TRUE, digits = 1)
+grid.newpage()
+grid.latex(as.character(tab), input_mode = "document", max_width = 4 * 72,
+           x = 0.05, y = 0.95, hjust = 0, vjust = 1, gp = gpar(fontsize = 11))
+
+## ----tinytable, fig.height = 1.5, fig.width = 4.5, out.width = "65%"----------
+tt <- r"(\begin{table}
+\centering
+\begin{tblr}{
+colspec={Q[]Q[r]Q[r]},
+hline{1,3}={1-3}{solid, black, 0.08em},
+hline{2}={1-3}{solid, black, 0.05em},
+row{2}={}{font=\bfseries, bg=yellow},
+}
+Term & Estimate & p \\
+Intercept & 2.14 & 0.003 \\
+Slope & 0.42 & 0.001 \\
+\end{tblr}
+\end{table})"
+grid.newpage()
+grid.latex(tt, input_mode = "document", max_width = 4 * 72,
+           x = 0.05, y = 0.95, hjust = 0, vjust = 1, gp = gpar(fontsize = 11))
 

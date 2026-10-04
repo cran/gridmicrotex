@@ -15,10 +15,12 @@ macro_src = [
 if install_headerfiles
     install_headers([
         'macro_accent.h',
+        'macro_args.h',
         'macro_boxes.h',
         'macro_colors.h',
         'macro_decl.h',
         'macro_delims.h',
+        'macro_diagram.h',
         'macro_env.h',
         'macro_fonts.h',
         'macro_frac.h',

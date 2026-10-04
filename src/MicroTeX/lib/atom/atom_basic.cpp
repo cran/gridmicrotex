@@ -4,6 +4,7 @@
 #include "box/box_factory.h"
 #include "box/box_group.h"
 #include "env/env.h"
+#include "env/units.h"
 
 using namespace std;
 using namespace microtex;
@@ -34,7 +35,20 @@ sptr<Box> SmashedAtom::createBox(Env& env) {
 }
 
 sptr<Box> ScaleAtom::createBox(Env& env) {
-  return sptrOf<ScaleBox>(_base->createBox(env), _sx, _sy);
+  // A size declaration scales what it holds, but not the measure the text
+  // is set to (LaTeX's size changes do not touch the line width): what
+  // inside it is as wide as the measure -- a table given the line width --
+  // is built to the measure over the scale, to be the measure once scaled.
+  const float measure = env.textWidth();
+  sptr<Box> base;
+  if (_declaration && measure != POS_INF && _sx > 0) {
+    base = env.withTextWidth(measure / _sx, [&](Env& e) { return _base->createBox(e); });
+  } else {
+    base = _base->createBox(env);
+  }
+  auto box = sptrOf<ScaleBox>(base, _sx, _sy);
+  box->_openable = _declaration;
+  return box;
 }
 
 sptr<Box> MathAtom::createBox(Env& env) {
@@ -51,52 +65,19 @@ sptr<Box> MathAtom::createBox(Env& env) {
 }
 
 sptr<Box> HlineAtom::createBox(Env& env) {
-  const auto drt = env.ruleThickness() * _thicknessScale;
-  auto b = new RuleBox(drt, _width, _shift, _color, false);
+  const auto drt = _thicknessUnit != UnitType::none
+                     ? Units::fsize(_thicknessUnit, _thickness, env)
+                     : env.ruleThickness() * _thicknessScale;
   auto vb = new VBox();
-  vb->add(sptr<Box>(b));
+  if (_blank) {
+    vb->add(sptrOf<StrutBox>(0.f, drt, 0.f, 0.f));
+  } else {
+    auto rule = sptrOf<RuleBox>(drt, _width, _shift, _color, false);
+    if (_dashed) rule->setDash(Units::fsize(UnitType::em, 0.35f, env));
+    vb->add(rule);
+  }
   vb->_type = AtomType::hline;
   return sptr<Box>(vb);
-}
-
-CumulativeScriptsAtom::CumulativeScriptsAtom(
-  const sptr<Atom>& base,
-  const sptr<Atom>& sub,
-  const sptr<Atom>& sup
-) {
-  if (auto ca = dynamic_cast<CumulativeScriptsAtom*>(base.get()); ca != nullptr) {
-    _base = ca->_base;
-    ca->_sup->add(sup);
-    ca->_sub->add(sub);
-    _sup = ca->_sup;
-    _sub = ca->_sub;
-  } else if (auto sa = dynamic_cast<ScriptsAtom*>(base.get()); sa != nullptr) {
-    _base = sa->_base;
-    _sup = sptrOf<RowAtom>(sa->_sup);
-    _sub = sptrOf<RowAtom>(sa->_sub);
-    _sup->add(sup);
-    _sub->add(sub);
-  } else {
-    _base = base;
-    _sup = sptrOf<RowAtom>(sup);
-    _sub = sptrOf<RowAtom>(sub);
-  }
-}
-
-void CumulativeScriptsAtom::addSuperscript(const sptr<Atom>& sup) {
-  _sup->add(sup);
-}
-
-void CumulativeScriptsAtom::addSubscript(const sptr<Atom>& sub) {
-  _sub->add(sub);
-}
-
-sptr<Atom> CumulativeScriptsAtom::getScriptsAtom() const {
-  return sptrOf<ScriptsAtom>(_base, _sub, _sup);
-}
-
-sptr<Box> CumulativeScriptsAtom::createBox(Env& env) {
-  return ScriptsAtom(_base, _sub, _sup).createBox(env);
 }
 
 const color ColorAtom::_default = black;
@@ -110,8 +91,12 @@ void ColorAtom::defineColor(const string& name, color c) {
 }
 
 sptr<Box> ColorAtom::createBox(Env& env) {
-  const auto box = _elements->createBox(env);
-  return sptrOf<ColorBox>(box, _color, _background);
+  auto box = sptrOf<ColorBox>(_elements->createBox(env), _color, _background);
+  // A colour is no box in LaTeX (\color, \textcolor), and a background
+  // here is a highlight (\bgcolor, soul's \hl): both break with their
+  // text. \colorbox, which is a box, is an FBoxAtom.
+  box->_openable = true;
+  return box;
 }
 
 PhantomAtom::PhantomAtom(const sptr<Atom>& el) {
