@@ -1,6 +1,7 @@
 #include "builder.h"
 
 #include "atom/atom_basic.h"
+#include "atom/atom_row.h"
 #include "box/box_group.h"
 #include "box/box_single.h"
 #include "core/formula.h"
@@ -48,13 +49,12 @@ Render* RenderBuilder::build(const sptr<Atom>& fc) {
   }
 
   Render* render;
-  auto box = f->createBox(env);
+  auto box = RowAtom::withItalic(f)->createBox(env);
   if (isLimitedWidth) {
     HBox* hb;
     bool isBoxSplit = false;
     if (!_lineSpace.isEmpty()) {
-      auto space = Units::fsize(_lineSpace, env);
-      auto [isSplit, split] = BoxSplitter::split(box, env.textWidth(), space);
+      auto [isSplit, split] = BoxSplitter::split(box, env.textWidth(), env.baselineSkip());
       isBoxSplit = isSplit;
       hb = new HBox(split, _fillWidth ? env.textWidth() : split->_width, _align);
     } else {

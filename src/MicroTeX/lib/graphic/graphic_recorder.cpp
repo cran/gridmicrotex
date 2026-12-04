@@ -187,6 +187,18 @@ void Graphics2D_Recorder::fillPath(i32) {
     _records.push_back(std::move(rec));
 }
 
+void Graphics2D_Recorder::strokePath(i32) {
+    DrawRecord rec;
+    rec.type = DrawRecord::STROKE_PATH;
+    rec.col = _currentColor;
+    rec.path_segments = std::move(_currentPath);
+    rec.line_width = _currentStroke.lineWidth * 0.5f * (this->sx() + this->sy());
+    rec.cap = static_cast<int>(_currentStroke.cap);
+    rec.join = static_cast<int>(_currentStroke.join);
+    _currentPath.clear();
+    _records.push_back(std::move(rec));
+}
+
 void Graphics2D_Recorder::setPathGlyphInfo(i32 glyphId, c32 codepoint) {
     _pendingPathGlyphId = glyphId;
     _pendingPathCodepoint = codepoint;
@@ -213,6 +225,12 @@ void Graphics2D_Recorder::drawLine(float x1, float y1, float x2, float y2) {
 static bool transform_has_rotation(float b, float c) {
     constexpr float eps = 1e-6f;
     return std::abs(b) > eps || std::abs(c) > eps;
+}
+
+// A glyph record has a size and a place, nothing more: a turn, and a scale that is not the same both ways
+// (`\scalebox{2}[1]`), can only be drawn as the outline.
+bool Graphics2D_Recorder::isRotated() const {
+    return transform_has_rotation(_transform.b, _transform.c) || std::abs(this->sx() - this->sy()) > 1e-4f * std::max(this->sx(), this->sy());
 }
 
 void Graphics2D_Recorder::drawRect(float x, float y, float w, float h) {

@@ -1,5 +1,7 @@
 #include "env/env.h"
 
+#include <algorithm>
+
 #include "env/units.h"
 
 using namespace std;
@@ -35,6 +37,17 @@ const MathConsts& Env::mathConsts() const {
 
 float Env::upem() const {
   return _fctx->mathFont().otf().em();
+}
+
+float Env::baselineSkip() const {
+  return em() * (1.f + _lineSpace / upem());
+}
+
+float Env::interline(float prevDepth, float nextHeight) const {
+  const float skip = baselineSkip();
+  // TeX: the baselineskip glue, unless it is under \lineskiplimit (0pt in article), and then \lineskip
+  const float glue = skip - prevDepth - nextHeight;
+  return glue >= 0.f ? glue : skip / 12.f;
 }
 
 float Env::em() const {

@@ -180,6 +180,10 @@ public:
    */
   virtual void rotate(float angle, float px, float py) = 0;
 
+  /** Whether what is drawn now is turned (or sheared) by the transformation. A host that cannot draw a glyph
+   *  turned asks for its outline instead, as CharBox::draw does. */
+  virtual bool isRotated() const { return false; }
+
   /** Reset transformations */
   virtual void reset() = 0;
 
@@ -247,6 +251,15 @@ public:
    * @param id the path id. If the path is not cacheable, it always is -1.
    */
   virtual void fillPath(i32 id) = 0;
+
+  /**
+   * Stroke the path built since beginPath() with the current colour and
+   * stroke (width, cap and join), the path left open where it was not
+   * closed. A backend that cannot draw a stroked path draws nothing.
+   *
+   * @param id the path id. If the path is not cacheable, it always is -1.
+   */
+  virtual void strokePath(i32 id) { (void)id; }
 
   /**
    * Set glyph info for the next path to be drawn. Called before beginPath()

@@ -79,6 +79,71 @@
   list(text = paste(out, collapse = ""), spans = keep)
 }
 
+# Pandoc's `~sub~` and `^sup^` (ggtext reads them too), written as the
+# <sub> and <sup> the inline walker already draws. As in pandoc the text
+# holds no whitespace (`P~a\ cat~` escapes it), so `a ~ b ~ c`, `~/x ~/y`
+# and `2^10` stay as typed;
+# `~~strike~~` is GFM's and `[^1]` a footnote. Code spans, raw tags, link
+# destinations and bare URLs match first, so they pass through, and the
+# lines of a fenced code block or a raw HTML block (text as HTML has it,
+# literal) are never looked at. Runs on the masked text, so a math span is
+# a sentinel here.
+.md_subsup <- function(text) {
+  if (!grepl("[~^]", text)) return(text)
+  # What starts an HTML block in CommonMark (its types 1, 2 and 6); it ends
+  # at a blank line, which is a little early for a <pre> or a comment.
+  html_start <- paste0(
+    "^ {0,3}<(/?(address|article|aside|base|basefont|blockquote|body|caption|",
+    "center|col|colgroup|dd|details|dialog|dir|div|dl|dt|fieldset|figcaption|",
+    "figure|footer|form|frame|frameset|h[1-6]|head|header|hr|html|iframe|",
+    "legend|li|link|main|menu|menuitem|nav|noframes|ol|optgroup|option|p|",
+    "param|section|source|summary|table|tbody|td|tfoot|th|thead|title|tr|",
+    "track|ul)([ \t]|/?>|$)|(pre|script|style|textarea)([ \t>]|$)|!--)")
+  pat <- paste0(
+    "(`+).+?\\1|<[^<>]*>|\\]\\([^)]*\\)|https?://[^\\s<>)]+",
+    "|(?<![~\\\\])~(?!~)(?:[^\\s~\\\\]|\\\\.)+~(?!~)",
+    "|(?<![\\[\\\\])\\^(?!\\[)(?:[^\\s^\\\\]|\\\\.)+\\^")
+  convert <- function(s) {
+    m <- gregexpr(pat, s, perl = TRUE)
+    hit <- regmatches(s, m)[[1]]
+    if (!length(hit)) return(s)
+    first <- substr(hit, 1L, 1L)
+    mark <- first %in% c("~", "^")
+    # A space escaped by a backslash is part of the text (as pandoc has it),
+    # and the text may hold the other kind.
+    inner <- vapply(gsub("\\\\ ", "&nbsp;", substr(hit[mark], 2L, nchar(hit[mark]) - 1L)),
+                    convert, "", USE.NAMES = FALSE)
+    hit[mark] <- ifelse(first[mark] == "~", paste0("<sub>", inner, "</sub>"),
+                        paste0("<sup>", inner, "</sup>"))
+    regmatches(s, m) <- list(hit)
+    s
+  }
+  lines <- strsplit(text, "\n", fixed = TRUE)[[1]]
+  fence <- NULL
+  in_html <- FALSE
+  for (i in seq_along(lines)) {
+    f <- regmatches(lines[i], regexpr("^ {0,3}(`{3,}|~{3,})", lines[i]))
+    if (is.null(fence)) {
+      if (!nzchar(trimws(lines[i]))) in_html <- FALSE
+      else if (!in_html && !length(f)) {
+        in_html <- grepl(html_start, lines[i], ignore.case = TRUE, perl = TRUE)
+      }
+    }
+    if (length(f)) {
+      f <- trimws(f)
+      if (is.null(fence)) {
+        fence <- f
+      } else if (substr(f, 1L, 1L) == substr(fence, 1L, 1L) &&
+                 nchar(f) >= nchar(fence)) {
+        fence <- NULL
+      }
+    } else if (is.null(fence) && !in_html) {
+      lines[i] <- convert(lines[i])
+    }
+  }
+  paste0(paste(lines, collapse = "\n"), if (endsWith(text, "\n")) "\n")
+}
+
 # Index of the math span a node consists *entirely* of, or NA. Used to
 # promote a paragraph that is nothing but `$$...$$` to its own centred
 # block, the way every other markdown dialect lays out display math.
@@ -120,17 +185,12 @@
   s <- gsub("([{}$&#_%])", "\\\\\\1", s)
   # `~` and `^` are NOT escaped to \~{} and \^{}: those are the tilde and
   # circumflex *accents*, which float above the line the way a diacritic
-  # does -- so `lm(y ~ x)` in a code block drew its tilde up at cap
-  # height, and prose `~5` did the same.
-  #
-  # Neither can be left bare either: `~` is a non-breaking space in LaTeX,
-  # so the character was lost, and `^` in text is drawn but warned about,
-  # as TeX refuses it there. Neither \textasciitilde nor \textasciicircum
-  # exists -- like \textbackslash they typeset their own letters.
-  # \char126 and \char94 are the spellings that work, and the empty group
-  # is required: \char126b swallows the `b`.
-  s <- gsub("~", "\\\\char126{}", s)
-  s <- gsub("^", "\\char94{}", s, fixed = TRUE)
+  # does -- so `lm(y ~ x)` drew its tilde up at cap height, and prose `~5`
+  # did the same. Neither can be left bare either: `~` is a non-breaking
+  # space in LaTeX, so the character was lost, and `^` in text is drawn but
+  # warned about, as TeX refuses it there. They are text characters.
+  s <- gsub("~", "\\\\textasciitilde{}", s)
+  s <- gsub("^", "\\textasciicircum{}", s, fixed = TRUE)
   # Quotes and dashes stay as CommonMark writes them (it curls nothing
   # without its `smart` extension), where TeX would make `--` a dash and
   # ' a curly quote. Only a hyphen next to another forms a dash.
@@ -140,10 +200,7 @@
   # CommonMark decodes &nbsp; to a real U+00A0, which is TeX's `~`: a space
   # no line breaks at. (After the `~` above, which is a character.)
   s <- gsub(.MD_NBSP, "~", s, fixed = TRUE)
-  # MicroTeX has no \textbackslash -- it would typeset those 13 letters
-  # literally. \backslash is the spelling that works, and it is a math
-  # symbol, so it goes in math, as LaTeX would have it.
-  gsub(.MD_ESC_BS, "$\\backslash$", s, fixed = TRUE)
+  gsub(.MD_ESC_BS, "\\textbackslash{}", s, fixed = TRUE)
 }
 
 # Render one markdown text node: the prose escaped, its math spans put
@@ -178,7 +235,8 @@
 # CommonMark's raw HTML, which GFM keeps, is therefore not a fallback for
 # these; it is the only conformant way to express them, and it is what
 # ggtext uses. cmark hands us each tag as its own `html_inline` node with
-# the raw text, so the walker can read them.
+# the raw text, so the walker can read them. (`~x~` and `^x^` are pandoc's,
+# and ggtext's: .md_subsup() writes them as <sub> and <sup> first.)
 #
 # Only the presentational subset below is interpreted. Everything else --
 # `<abbr>`, `<div>`, anything unrecognised -- keeps its current
@@ -462,7 +520,7 @@
              else if (identical(val, "sub")) "\\textsubscript{"
              else {
                d <- .md_css_length(val_raw, base, base)
-               if (!is.null(d)) sprintf("\\raisebox{%.2fpt}{", d) else NULL
+               if (!is.null(d)) sprintf("\\raisebox{%.2fpx}{", d) else NULL
              }
       if (!is.null(cmd)) add(cmd)
     } else if (prop == "transform") {
@@ -581,8 +639,9 @@
          "{", gsub("([{}])", "\\\\\\1", path), "}")
 }
 
-# An <img> alone on its line is an HTML *block* to CommonMark, and raw HTML
-# blocks are dropped -- but a browser draws this one, so it is kept. Returns
+# An <img> alone on its line is an HTML *block* to CommonMark. It is drawn as
+# an inline image is (any other raw block is read as HTML, R/markdown-html.R,
+# where an image that cannot be drawn is left out and not an error). Returns
 # the LaTeX its tags make, or NULL when the block holds anything else.
 .MD_IMG_TAG <- "<img\\b(?:[^>\"']|\"[^\"]*\"|'[^']*')*>"
 
@@ -871,13 +930,17 @@
 #
 # commonmark and xml2 are Imports, so they cannot be missing at run time
 # and are not guarded.
-.md_parse_doc <- function(md) {
-  masked <- .md_mask_math(md)
+.md_parse_doc <- function(md, spans = NULL) {
+  # `spans` given: `md` is already masked, with these spans -- markdown the
+  # converter of a raw HTML block wrote (R/markdown-html.R), whose math is
+  # still the sentinels of the document it came from.
+  masked <- if (is.null(spans)) .md_mask_math(md) else list(text = md, spans = spans)
   doc <- xml2::read_xml(
     # `footnotes` is a separate argument, not one of the five extensions.
     # With it, `[^1]` arrives as <fnref> and its definition as a <fn>
     # block; without it both stay literal text.
-    commonmark::markdown_xml(masked$text, extensions = TRUE, footnotes = TRUE)
+    commonmark::markdown_xml(.md_subsup(masked$text), extensions = TRUE,
+                             footnotes = TRUE)
   )
   # Strip the CommonMark namespace so plain node names match.
   xml2::xml_ns_strip(doc)
@@ -911,19 +974,25 @@
 # markdown_grob() reads in document mode (.md_document()).
 # markdown_box_grob() keeps block structure by stacking each block as its
 # own grob instead.
-.md_to_tex <- function(md, base = 20, style = NULL) {
-  parsed <- .md_parse_doc(md)
+.md_to_tex <- function(md, base = 20, style = NULL, spans = NULL) {
+  parsed <- .md_parse_doc(md, spans)
   blocks <- xml2::xml_children(parsed$doc)
   if (length(blocks) == 0L) return("")
   parts <- vapply(blocks, function(b) {
     nm <- xml2::xml_name(b)
     # An html_block holds raw markup as its text, so walking into it
-    # would typeset the tags -- and the markdown inside them, unparsed.
-    # Drop it, matching .md_blocks() on the block path, which would
-    # otherwise disagree about the same document. Only *inline* HTML
-    # (.md_html_tag) is interpreted -- and an <img> alone on its line.
+    # would typeset the tags. An <img> alone on its line is drawn; any
+    # other block is read as HTML and what it says is written as markdown
+    # (.md_html_block_md()), as .md_blocks() does on the block path, which
+    # would otherwise disagree about the same document. Only *inline* HTML
+    # (.md_html_tag) is interpreted inside a paragraph.
     if (identical(nm, "html_block")) {
-      return(.md_img_block(xml2::xml_text(b), parsed$spans, base, style) %||% "")
+      txt <- xml2::xml_text(b)
+      img <- .md_img_block(txt, parsed$spans, base, style)
+      if (!is.null(img)) return(img)
+      md2 <- .md_html_block_md(txt)
+      if (!nzchar(md2)) return("")
+      return(.hb_nested(.md_to_tex(md2, base, style, spans = parsed$spans)))
     }
     # A footnote definition needs a foot to sit at, and an inline label has
     # none: the marker still renders, the note itself is dropped. Only
@@ -971,7 +1040,7 @@
 #'   \code{<code>}, \code{<kbd>}, \code{<samp>}, \code{<tt>} \tab monospace \cr
 #'   \code{<u>}, \code{<ins>} \tab underline \cr
 #'   \code{<s>}, \code{<del>}, \code{<strike>} \tab strikethrough \cr
-#'   \code{<sub>}, \code{<sup>} \tab sub / superscript \cr
+#'   \code{<sub>}, \code{<sup>}, or \code{~x~}, \code{^x^} \tab sub / superscript \cr
 #'   \code{<mark>} \tab yellow highlight \cr
 #'   \code{<small>}, \code{<big>} \tab smaller / larger \cr
 #'   \code{<q>} \tab quotation marks \cr
@@ -985,6 +1054,9 @@
 #' are R colour names, CSS names, `#rgb`, `#rrggbb` or `rgb()`.
 #' `font-family` takes `serif`, `sans-serif`, `monospace`, an installed
 #' font, or a font named with [load_font()].
+#'
+#' As in pandoc, the text of `~x~` and `^x^` holds no spaces, unless each is
+#' escaped with a backslash: `P~a\ cat~`.
 #'
 #' Tags nest and can hold markdown and math. Other tags are dropped and
 #' their text kept. Links keep their text only. Images must be local PNG,

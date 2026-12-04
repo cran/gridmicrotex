@@ -77,6 +77,9 @@ public:
   /** Test if this char is in math mode. */
   bool isMathMode() const;
 
+  /** Test if this is a font command around one math character: `\mathbf{x}`. */
+  bool isWrappedMathChar() const;
+
   /** This method will only be called if #isChar returns true. */
   Char getChar(Env& env) const;
 
@@ -167,6 +170,13 @@ public:
   RowAtom() : _breakable(true), _lookAtLastAtom(false) {}
 
   explicit RowAtom(const sptr<Atom>& atom);
+
+  /**
+   * `atom`, as a row if it is a lone math character. A character in a row has its italic
+   * correction after it (TeX, Appendix G rule 17), and a lone one, which a formula holds as
+   * the atom itself, would have none: `f` is 5.80pt wide in LaTeX and its glyph 4.82.
+   */
+  static sptr<Atom> withItalic(const sptr<Atom>& atom);
 
   /** Get the atom at the front in the elements */
   sptr<Atom> getFirstAtom();

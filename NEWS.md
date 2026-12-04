@@ -1,3 +1,11 @@
+# gridmicrotex 0.3.0
+
+- Bundled MicroTeX is now the [adayim fork](https://github.com/adayim/MicroTeX) 0.1.0, with much broader LaTeX coverage; commands were checked against pdflatex for 45 packages.
+- New `load_sty()` and `latex_options(packages = )` load LaTeX packages, including many of CTAN's own files (the real `physics.sty`, `esdiff`, `centernot` and `tensor` among them).
+- Math, lines, displays, matrices, lists and tables are spaced as LuaLaTeX and LaTeX space them, so documents are up to 10% taller; lengths in `pt`, `cm`, `mm` and `in` and image sizes scale with the font size.
+- tinytable's `tblr` tables, R's regression tables (dcolumn, siunitx `S` columns), tikz-cd and Markdown (faster code blocks, raw HTML blocks, `H~2~O`, `x^2^`) read more of what they are given.
+- Many bug fixes, among them `\bm` and `\boldsymbol` drawn upright, `\big` sizes, `\left...\right` delimiters too small for tall contents, fractions in scripts and nested fractions too large, `\frac`, braced groups, `a:b`, `\implies` and `\dots` spaced wrongly, `\overbrace{a}` 18pt wide, accents widening their base, `\framebox[3cm]` too wide, `\fboxsep=0pt` ignored, and a crash on `\[\tag{1}\]`.
+
 # gridmicrotex 0.2.0
 
 - LaTeX is read by a new, faster parser that follows TeX's rules, so macros, environments and starred forms work as in LaTeX, and malformed input is drawn with a warning giving its line:col instead of failing. As in TeX, a space after a command is dropped (write `\LaTeX{} is`), and `_`, `^`, `#` and `&` outside math warn.

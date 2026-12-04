@@ -7,6 +7,7 @@
 #include "atom/atom_basic.h"
 #include "atom/atom_font.h"
 #include "atom/atom_row.h"
+#include "atom/atom_vrow.h"
 #include "core/formula.h"
 #include "core/glue.h"
 #include "core/split.h"
@@ -39,6 +40,7 @@ void MatrixAtom::defineColumnSpecifier(const string& rep, const string& spe) {
 void MatrixAtom::resetDefinitions() {
   _colspeReplacement.clear();
   LINE_COLOR = transparent;
+  gArrayRuleColor = transparent;
 }
 
 namespace {
@@ -175,6 +177,12 @@ void MatrixAtom::parsePositions(string opt, vector<Alignment>& lpos) {
           lpos.resize(_matrix->cols());
         }
         _matrix->insertAtomIntoCol(lpos.size(), specAtom(a));
+        if (const auto at = a.text.find("\\gmextracolsep{"); at != string::npos) {
+          const auto from = at + 15, to = a.text.find('}', from);
+          const string len = to == string::npos ? string() : a.text.substr(from, to - from);
+          // (\fill is tabular*'s, handled by its width)
+          if (!len.empty() && len[0] != '\\') _extraColSep[static_cast<int>(lpos.size())] = Units::getDimen(len);
+        }
 
         lpos.push_back(Alignment::none);
         pos = a.end - 1;
@@ -335,7 +343,7 @@ vector<float> MatrixAtom::getColumnSep(Env& env, float width) {
   switch (_matType) {
     case MatrixType::array: {
       // Array: (hsep_col/2 or 0) elem hsep_col elem hsep_col ... hsep_col elem (hsep_col/2 or 0)
-      Hsep = _hsep.createBox(env);
+      Hsep = (_colSep.isValid() ? SpaceAtom(_colSep.unit, _colSep.val, 0.f, 0.f) : _hsep).createBox(env);
       for (int i = 0; i < cols; i++) {
         if (_position[i] == Alignment::none) {
           arr[i] = arr[i + 1] = 0;
@@ -357,7 +365,9 @@ vector<float> MatrixAtom::getColumnSep(Env& env, float width) {
       arr[0] = 0;
       arr[cols] = arr[0];
       Hsep = _hsep.createBox(env);
-      for (i = 1; i < cols; i++) arr[i] = Hsep->_width;
+      // smallmatrix's columns are a \thickspace (5mu of the text around it, not of the script style its cells are set in)
+      const float gap = _matType == MatrixType::smallMatrix ? 5.f / 18.f * _baseEm : Hsep->_width;
+      for (i = 1; i < cols; i++) arr[i] = gap;
       return arr;
     }
     case MatrixType::aligned:
@@ -522,7 +532,7 @@ sptr<Box> MatrixAtom::generateMulticolumn(
 
   if (b->_width >= w) return b;
 
-  return sptrOf<HBox>(b, w, mca->align());
+  return sptrOf<HBox>(b, w, mca->alignFromColumn() && j < static_cast<int>(_position.size()) ? _position[j] : mca->align());
 }
 
 MatrixAtom::MatrixAtom(
@@ -551,6 +561,12 @@ MatrixAtom::MatrixAtom(bool isPartial, const sptr<ArrayFormula>& arr, MatrixType
   _matType = type;
   _isPartial = isPartial;
   _spaceAround = false;
+  switch (type) {
+    case MatrixType::matrix: _spacing = RowSpacing::strut; break;
+    case MatrixType::smallMatrix: _spacing = RowSpacing::small; break;
+    case MatrixType::array: break;
+    default: _spacing = RowSpacing::jot;
+  }
 
   const int cols = arr->cols();
   if (type != MatrixType::matrix && type != MatrixType::smallMatrix) {
@@ -565,8 +581,22 @@ MatrixAtom::MatrixAtom(bool isPartial, const sptr<ArrayFormula>& arr, MatrixType
   }
 }
 
+sptr<Box> DecimalAtom::createBox(Env& env) {
+  const auto part = [&](const sptr<Atom>& atom) {
+    return atom == nullptr ? sptr<Box>(sptrOf<StrutBox>(0.f, 0.f, 0.f, 0.f)) : RowAtom::withItalic(atom)->createBox(env);
+  };
+  _beforeBox = part(_before);
+  _sepBox = part(_sep);
+  _afterBox = part(_after);
+  auto box = sptrOf<HBox>();
+  box->add(_beforeBox);
+  box->add(_sepBox);
+  box->add(_afterBox);
+  return box;
+}
+
 sptr<Box> MatrixAtom::cellBox(const sptr<Atom>& atom, int col, Env& env) const {
-  sptr<Atom> content = atom;
+  sptr<Atom> content = RowAtom::withItalic(atom);
   const auto font = _colFonts.find(col);
   if (font != _colFonts.end()) content = sptrOf<FontStyleAtom>(font->second, false, content);
   const auto suffix = _colSuffixes.find(col);
@@ -608,7 +638,7 @@ void MatrixAtom::applyCell(WrapperBox& box, int i, int j) {
     for (const auto& s : row->second) s->apply(box);
   }
   // 3. apply cell specifier
-  const string key = toString(i) + toString(j);
+  const string key = ArrayFormula::cellKey(i, j);
   auto cell = _matrix->_cellSpecifiers.find(key);
   if (cell != _matrix->_cellSpecifiers.end()) {
     for (const auto& s : cell->second) s->apply(box);
@@ -631,6 +661,13 @@ sptr<Box> MatrixAtom::createBoxInner(Env& env) {
   // multi-column & multi-row atoms
   vector<sptr<Atom>> multiCols;
   vector<sptr<Atom>> multiRows;
+  // The cells that span rows (tabularray's `r=2`), by where they begin: the row and column, how many columns and
+  // rows they cover, and where their text stands in them.
+  struct RowSpan {
+    int row, col, cols, rows;
+    char valign;
+  };
+  vector<RowSpan> rowSpans;
   for (int i = 0; i < rows; i++) {
     lineDepth[i] = 0;
     lineHeight[i] = 0;
@@ -660,17 +697,23 @@ sptr<Box> MatrixAtom::createBoxInner(Env& env) {
       // that width so the column is sized by the spec and not by its
       // content. BoxSplitter is the same breaker \\ and max_width use.
       const auto pw = _colWidths.find(j);
-      if (pw != _colWidths.end() && atom != nullptr) {
+      // (A rule's row is the rule alone, whatever the first column is: `\hline` before a p{} cell.)
+      if (pw != _colWidths.end() && atom != nullptr && boxarr[i][j]->_type != AtomType::hline) {
         const float w = Units::fsize(pw->second, env);
         if (w > 0) {
           auto cell = boxarr[i][j];
-          auto [wasSplit, splitBox] = BoxSplitter::split(cell, w, env.lineSpace());
+          auto [wasSplit, splitBox] = BoxSplitter::split(cell, w, env.baselineSkip());
           (void)wasSplit;
           boxarr[i][j] = alignedCell(splitBox, w, lineAlign(j));
         }
       }
 
-      if (boxarr[i][j]->_type != AtomType::multiRow) {
+      // A cell that spans rows is as tall as the rows it covers, not as tall as the first: it does not set the row's
+      // height (the rows are made to hold it below).
+      const auto* spanning = dynamic_cast<const MulticolumnAtom*>(atom.get());
+      if (spanning != nullptr && spanning->rowSpan() > 1) {
+        rowSpans.push_back({i, j, spanning->skipped(), std::min(spanning->rowSpan(), rows - i), spanning->valign()});
+      } else if (boxarr[i][j]->_type != AtomType::multiRow) {
         // Find the highest line (row)
         lineDepth[i] = max(boxarr[i][j]->_depth, lineDepth[i]);
         lineHeight[i] = max(boxarr[i][j]->_height, lineHeight[i]);
@@ -688,6 +731,56 @@ sptr<Box> MatrixAtom::createBoxInner(Env& env) {
         mca->setRowColumn(i, j);
         multiCols.push_back(atom);
       }
+    }
+  }
+
+  // A rule's row is known by its first cell. A column spec that begins with `@{...}` puts that material in front of
+  // it in every row (stargazer's `@{\extracolsep{5pt}}lcc`), so the rule has to come back to the front, or the row
+  // is set as one with text in it: a strut taller, for each \hline.
+  for (int i = 0; i < rows; i++) {
+    if (boxarr[i][0] == nullptr || boxarr[i][0]->_type == AtomType::hline) continue;
+    for (int j = 1; j < cols; j++) {
+      if (boxarr[i][j] != nullptr && boxarr[i][j]->_type == AtomType::hline) {
+        std::swap(boxarr[i][0], boxarr[i][j]);
+        // (the atoms too: a rule is drawn from its own atom)
+        auto& cells = _matrix->_array[i];
+        if (static_cast<int>(cells.size()) > j) std::swap(cells[0], cells[j]);
+        break;
+      }
+    }
+  }
+
+  // dcolumn's D columns: the cells put in line at their separators, the part before flush right and the part after
+  // flush left, so the column is as wide as the widest of each.
+  for (int j = 0; j < cols; j++) {
+    float before = 0.f, sep = 0.f, after = 0.f;
+    bool any = false;
+    for (int i = 0; i < rows; i++) {
+      if (j >= static_cast<int>(_matrix->_array[i].size())) continue;
+      const auto* d = dynamic_cast<const DecimalAtom*>(_matrix->_array[i][j].get());
+      if (d == nullptr || d->_beforeBox == nullptr) continue;
+      any = true;
+      before = max(before, d->_beforeBox->_width);
+      sep = max(sep, d->_sepBox->_width);
+      after = max(after, d->_afterBox->_width);
+    }
+    if (!any) continue;
+    for (int i = 0; i < rows; i++) {
+      if (j >= static_cast<int>(_matrix->_array[i].size())) continue;
+      const auto* d = dynamic_cast<const DecimalAtom*>(_matrix->_array[i][j].get());
+      if (d == nullptr || d->_beforeBox == nullptr) continue;
+      auto line = sptrOf<HBox>();
+      line->add(StrutBox::create(before - d->_beforeBox->_width));
+      line->add(d->_beforeBox);
+      line->add(d->_sepBox);
+      line->add(StrutBox::create(sep - d->_sepBox->_width));
+      line->add(d->_afterBox);
+      line->add(StrutBox::create(after - d->_afterBox->_width));
+      boxarr[i][j] = line;
+    }
+    colWidth[j] = 0.f;
+    for (int i = 0; i < rows; i++) {
+      if (boxarr[i][j] != nullptr && boxarr[i][j]->_type != AtomType::multiColumn) colWidth[j] = max(colWidth[j], boxarr[i][j]->_width);
     }
   }
 
@@ -757,7 +850,7 @@ sptr<Box> MatrixAtom::createBoxInner(Env& env) {
             MergeTextGuard guard(true);
             cell = env.withTextWidth(xw, [&](Env& e) { return cellBox(atom, j, e); });
           }
-          const auto [wasSplit, splitBox] = BoxSplitter::split(cell, xw, env.lineSpace());
+          const auto [wasSplit, splitBox] = BoxSplitter::split(cell, xw, env.baselineSkip());
           (void)wasSplit;
           boxarr[i][j] = alignedCell(splitBox, xw, lineAlign(j));
           made = true;
@@ -771,6 +864,166 @@ sptr<Box> MatrixAtom::createBoxInner(Env& env) {
         }
       }
       for (const int j : wide) colWidth[j] = fills ? xw : min(colWidth[j], xw);
+    }
+  }
+
+  // A caption or a note of the table is set to the width of the table, which it does not make wider: wrapped
+  // there (to the left, as a wrapped caption is, a short one in the middle).
+  {
+    float tableWidth = -1.f;
+    for (const auto& a : multiCols) {
+      auto* mca = static_cast<MulticolumnAtom*>(a.get());
+      if (!mca->wrapToTable()) continue;
+      if (tableWidth < 0.f) {
+        // The columns as they will be: a cell that spans columns (a centred column's cell is one of one) is not in
+        // colWidth yet, and widens what it spans below, as it does after this.
+        vector<float> width(colWidth.begin(), colWidth.begin() + cols);
+        float natural = 0.f;
+        for (const float w : width) natural += w;
+        const vector<float> between = getColumnSep(env, natural);
+        for (const auto& b : multiCols) {
+          const auto* m = static_cast<const MulticolumnAtom*>(b.get());
+          if (m->wrapToTable() || boxarr[m->row()][m->col()] == nullptr) continue;
+          const int first = m->col(), last = std::min(cols, first + m->skipped()) - 1;
+          float spanned = 0.f;
+          for (int j = first; j <= last; j++) spanned += width[j] + (j > first ? between[j] : 0.f);
+          const float more = boxarr[m->row()][first]->_width - spanned;
+          if (more > 0.f) {
+            for (int j = first; j <= last; j++) width[j] += more / static_cast<float>(last - first + 1);
+          }
+        }
+        natural = 0.f;
+        for (const float w : width) natural += w;
+        const vector<float> edge = getColumnSep(env, natural);
+        tableWidth = natural;
+        for (int j = 0; j <= cols; j++) {
+          tableWidth += edge[j];
+          const auto it = _vlines.find(j);
+          if (it != _vlines.end()) tableWidth += it->second->getWidth(env);
+        }
+      }
+      const int r = mca->row(), c = mca->col();
+      // As a paragraph the width of the table sets it: on one line, in the place its alignment says, when it
+      // fits; else broken to the width, flush left (a hanging atom, as a caption's or a note's, hangs).
+      MergeTextGuard guard(true);
+      const sptr<Atom> text = mca->content() == nullptr ? sptr<Atom>(sptrOf<EmptyAtom>()) : mca->content();
+      const sptr<Box> oneLine = env.withTextWidth(POS_INF, [&](Env& e) { return cellBox(text, c, e); });
+      sptr<Box> wrapped;
+      if (oneLine->_width <= tableWidth) {
+        wrapped = alignedCell(oneLine, tableWidth, mca->align());
+      } else {
+        const sptr<Box> cell = env.withTextWidth(tableWidth, [&](Env& e) { return cellBox(text, c, e); });
+        const auto [wasSplit, splitBox] = BoxSplitter::split(cell, tableWidth, env.baselineSkip());
+        (void)wasSplit;
+        // A word that does not fit stays on its line. LaTeX hyphenates one it knows how to, which is not done here.
+        if (mca->report && splitBox->_width > tableWidth + 0.5f) {
+          mca->report("a word of the caption or note is wider than the table: it is not hyphenated, so its line is wider");
+        }
+        wrapped = alignedCell(splitBox, tableWidth, Alignment::left);
+      }
+      wrapped->_type = AtomType::multiColumn;
+      boxarr[r][c] = wrapped;
+      lineHeight[r] = lineDepth[r] = 0;
+      for (int j = 0; j < cols; j++) {
+        if (boxarr[r][j] == nullptr || boxarr[r][j]->_type == AtomType::multiRow) continue;
+        lineHeight[r] = max(boxarr[r][j]->_height, lineHeight[r]);
+        lineDepth[r] = max(boxarr[r][j]->_depth, lineDepth[r]);
+      }
+    }
+  }
+
+  // TeX's rows (see RowSpacing). An array gives every row a strut. The
+  // alignments of amsmath and smallmatrix set a baselineskip between the
+  // baselines; where the rows are too tall for it, a lineskip between them
+  // (TeX's rule: a lineskip when the baselineskip leaves less than
+  // \lineskiplimit). `skipBelow` is what goes under each row, by the rows' own
+  // depth and height, before a `\\[len]` is added to it.
+  vector<float> skipBelow(rows, 0.f);
+  if (_texRows) {
+    const auto isRule = [&](int i) { return boxarr[i][0]->_type == AtomType::hline; };
+    if (_spacing == RowSpacing::strut) {
+      const float strut = 1.2f * _baseEm * _matrix->_stretch;
+      // A caption or a note (wrapToTable) is a paragraph of the table's width, not a row of cells: it has no strut,
+      // its first line is as tall as its text, and the lines of one such paragraph and the next are a baselineskip apart.
+      const auto paragraphRow = [&](int i) {
+        for (std::size_t j = 0; j < _matrix->_array[i].size(); j++) {
+          const auto* m = dynamic_cast<const MulticolumnAtom*>(_matrix->_array[i][j].get());
+          if (m != nullptr && m->wrapToTable()) return true;
+        }
+        return false;
+      };
+      for (int i = 0; i + 1 < rows; i++) {
+        if (!isRule(i) && !isRule(i + 1) && paragraphRow(i) && paragraphRow(i + 1)) skipBelow[i] = -1.f;  // set below
+      }
+      for (int i = 0; i < rows; i++) {
+        if (isRule(i)) continue;
+        const bool paragraph = paragraphRow(i);
+        // A paragraph in a cell (p{}, X) ends in a strut of the row's, as array's \@finalstrut makes it: the last
+        // line is at least 0.3 of a baselineskip deep, so the rule under it stands that far below its text.
+        for (int j = 0; !paragraph && j < cols; j++) {
+          const auto& cell = boxarr[i][j];
+          if (cell == nullptr || cell->_type == AtomType::multiRow) continue;
+          // The paragraph is the one box with size in what wraps it (an HBox of it and a strut).
+          const sptr<Box>* inner = &cell;
+          while (const auto* h = dynamic_cast<const HBox*>(inner->get())) {
+            const sptr<Box>* only = nullptr;
+            int sized = 0;
+            for (const auto& child : h->_children) {
+              if (child->_height + child->_depth <= 0.f) continue;
+              only = &child;
+              sized++;
+            }
+            if (sized != 1) break;
+            inner = only;
+          }
+          const auto* lines = dynamic_cast<const VBox*>(inner->get());
+          // A paragraph (the lines a p{} or X cell was broken into), not a fraction or a stack.
+          if (lines == nullptr || !(lines->_lines || lines->_rows) || lines->_children.size() < 2) continue;
+          const float extra = std::max(0.f, 0.3f * strut - lines->_children.back()->_depth);
+          cell->_depth += extra;
+          lineDepth[i] = max(lineDepth[i], cell->_depth);
+        }
+        if (!paragraph) {
+          const float extraRow = _matrix->_extraRow.isValid() ? Units::fsize(_matrix->_extraRow, env) : 0.f;
+          lineHeight[i] = max(lineHeight[i], 0.7f * strut + extraRow);
+          lineDepth[i] = max(lineDepth[i], 0.3f * strut);
+        }
+        // tabularray's abovesep and belowsep: inside the row, outside its strut.
+        const auto sep = _matrix->_rowSeps.find(i);
+        if (sep != _matrix->_rowSeps.end()) {
+          if (sep->second.first.isValid()) lineHeight[i] += Units::fsize(sep->second.first, env);
+          if (sep->second.second.isValid()) lineDepth[i] += Units::fsize(sep->second.second, env);
+        }
+      }
+      for (int i = 0; i + 1 < rows; i++) {
+        if (skipBelow[i] < 0.f) skipBelow[i] = env.interline(lineDepth[i], lineHeight[i + 1]);
+      }
+    } else {
+      const bool jot = _spacing == RowSpacing::jot;
+      float baselineskip = (jot ? 1.5f : 0.6f) * _baseEm;
+      if (_spacing == RowSpacing::sub) {
+        const auto& math = env.mathConsts();
+        baselineskip = (math.stackTopShiftUp() + math.fractionDenominatorShiftDown()) * env.scale();
+      }
+      const float lineskip = (jot ? 0.4f : 0.15f) * _baseEm;
+      const float lineskiplimit = (jot ? 0.3f : 0.15f) * _baseEm;
+      // amsmath's alignments are \halign rows that each begin with a \strut@ (0.7 and 0.3 of the 12pt baselineskip of a 10pt
+      // page), so the first row stands that high and the last that deep whatever they hold (LuaLaTeX: `aligned` of one row
+      // is 8.5pt above its baseline and 3.5 below, as an array's is). The spacing between rows is unchanged: with the strut
+      // a row is never shorter than the baselineskip leaves room for.
+      if (jot) {
+        const float strut = 1.2f * _baseEm;
+        for (int i = 0; i < rows; i++) {
+          if (isRule(i)) continue;
+          lineHeight[i] = max(lineHeight[i], 0.7f * strut);
+          lineDepth[i] = max(lineDepth[i], 0.3f * strut);
+        }
+      }
+      for (int i = 0; i + 1 < rows; i++) {
+        if (isRule(i) || isRule(i + 1)) continue;
+        const float glue = baselineskip - lineDepth[i] - lineHeight[i + 1];
+        skipBelow[i] = glue >= lineskiplimit ? glue : lineskip;
+      }
     }
   }
 
@@ -796,9 +1049,21 @@ sptr<Box> MatrixAtom::createBoxInner(Env& env) {
   _tagReserve = tagWidth > 0 ? tagWidth + tagGap : 0.f;
   const bool centred = _matType == MatrixType::align || _matType == MatrixType::alignAt;
   const float leftShift = centred && env.textWidth() != POS_INF ? _tagReserve : 0.f;
+  // A display of align's kind (`equation` is one row of align): what TeX centres is the formula, the number apart; the
+  // matrix is as wide as the line, spread across it, and the formula is not.
+  if (centred) {
+    gDisplayFormulaWidth = matW;
+    gDisplayNumberWidth = tagWidth;
+  }
 
   // The horizontal separator's width
   vector<float> Hsep = getColumnSep(env, matW);
+  for (const auto& [col, len] : _extraColSep) {
+    const float extra = SpaceAtom(len.unit, len.val, 0.f, 0.f).createBox(env)->_width;
+    for (int j = col + 2; j < cols; j++) {
+      if (_position[j - 1] != Alignment::none && _position[j] != Alignment::none) Hsep[j] += extra;
+    }
+  }
   // tabular*'s \extracolsep{\fill}: what its width has left over goes
   // between the columns.
   if (_spread && given != POS_INF && cols > 1) {
@@ -819,6 +1084,7 @@ sptr<Box> MatrixAtom::createBoxInner(Env& env) {
 
   for (auto& i : multiCols) {
     auto* multi = (MulticolumnAtom*)i.get();
+    if (multi->wrapToTable()) continue;  // as wide as the table, not wider
     const int c = multi->col(), r = multi->row(), n = multi->skipped();
     float w = 0;
     int j = 0;
@@ -842,15 +1108,48 @@ sptr<Box> MatrixAtom::createBoxInner(Env& env) {
 
   auto Vsep = _vsep_in.createBox(env);
   // \arraystretch: each row's pitch grows by that much more of a baselineskip.
-  if (_matrix->_stretch != 1.f) {
+  if (!_texRows && _matrix->_stretch != 1.f) {
     Vsep->_height += (_matrix->_stretch - 1.f) * 1.2f * Units::fsize(UnitType::em, 1.f, env);
   }
+  // The space above and below each row: half the separator at each, or, in
+  // TeX's rows, none above and what goes between the rows below.
+  vector<float> padTop(rows, _texRows ? 0.f : Vsep->_height / 2);
+  vector<float> padBot(rows, _texRows ? 0.f : Vsep->_height / 2);
+  if (_texRows) padBot = skipBelow;
   // Recalculate the height of the row
-  recalculateLine(rows, boxarr, multiRows, lineHeight, lineDepth, drt, Vsep->_height);
+  recalculateLine(rows, boxarr, multiRows, lineHeight, lineDepth, drt, _texRows ? 0.f : Vsep->_height);
+
+  // The rows a spanning cell covers have to hold it: what they lack, the last of them gets.
+  const auto isRuleRow = [&](int r) { return boxarr[r][0] != nullptr && boxarr[r][0]->_type == AtomType::hline; };
+  for (const auto& s : rowSpans) {
+    float have = 0.f;
+    int last = s.row;
+    for (int r = s.row; r < s.row + s.rows; r++) {
+      have += isRuleRow(r) ? drt : lineHeight[r] + padTop[r] + lineDepth[r] + padBot[r];
+      if (!isRuleRow(r)) last = r;
+    }
+    const float need = boxarr[s.row][s.col]->_height + boxarr[s.row][s.col]->_depth;
+    if (need > have) lineDepth[last] += need - have;
+  }
+  // A cell that is under a spanning one is part of it: it has nothing of its own to fill (a row's colour, say).
+  const auto underSpan = [&](int r, int c) {
+    for (const auto& s : rowSpans) {
+      if (r > s.row && r < s.row + s.rows && c >= s.col && c < s.col + s.cols) return true;
+    }
+    return false;
+  };
+  vector<float> rowH(rows, 0.f);
+  struct PendingSpan {
+    sptr<WrapperBox> wb;
+    RowSpan span;
+    float height, depth;
+  };
+  vector<PendingSpan> pendingSpans;
 
   auto vb = sptrOf<VBox>();
   float totalHeight = 0;
-  float Vspace = Vsep->_height / 2;
+  float firstBaseline = 0, lastBaseline = 0;
+  bool seenRow = false;
 
   for (int i = 0; i < rows; i++) {
     auto hb = sptrOf<HBox>();
@@ -866,14 +1165,16 @@ sptr<Box> MatrixAtom::createBoxInner(Env& env) {
             auto it = _vlines.find(0);
             if (it != _vlines.end()) {
               auto vat = it->second;
-              vat->_height = lineHeight[i] + lineDepth[i] + Vsep->_height;
-              vat->_shift = lineDepth[i] + Vspace;
+              vat->_height = lineHeight[i] + lineDepth[i] + padTop[i] + padBot[i];
+              vat->_shift = lineDepth[i] + padBot[i];
+              vat->_row = i;
               auto vatBox = vat->createBox(env);
               hb->add(vatBox);
             }
           }
 
           bool isLastVline = true;
+          bool flush = false;
 
           sptr<WrapperBox> wb;
           int tj = j;
@@ -887,23 +1188,42 @@ sptr<Box> MatrixAtom::createBoxInner(Env& env) {
               _position[j]  //
             );
           } else {
-            auto b = generateMulticolumn(env, boxarr[i][j], Hsep, colWidth, i, j);
             auto* matom = (MulticolumnAtom*)_matrix->_array[i][j].get();
+            // A caption or note was set to the table's width already, edge to edge.
+            flush = matom->wrapToTable();
+            auto b = flush ? boxarr[i][j] : generateMulticolumn(env, boxarr[i][j], Hsep, colWidth, i, j);
             j += matom->skipped() - 1;
             wb = sptrOf<WrapperBox>(b, b->_width, lineHeight[i], lineDepth[i], Alignment::left);
             isLastVline = matom->hasRightVline();
           }
           float r = j == cols - 1 ? Hsep[j + 1] : Hsep[j + 1] / 2;
-          wb->addInsets(l, Vspace, r, Vspace);
-          applyCell(*wb, i, j);
+          if (flush) l = r = 0.f;
+          wb->addInsets(l, padTop[i], r, padBot[i]);
+          // What is set for the cell (a colour, a column's specifier) is set for the cell that begins the span: a
+          // spanning cell is the one at its first column (`j` is its last by now).
+          if (!underSpan(i, tj)) applyCell(*wb, i, tj);
+          // A cell that spans rows is made to cover them once the rows are all set (below).
+          for (const auto& s : rowSpans) {
+            if (s.row == i && s.col == tj) {
+              pendingSpans.push_back({wb, s, boxarr[i][tj]->_height, boxarr[i][tj]->_depth});
+            }
+          }
+          // (a cell of one row, told to stand in the middle or at the bottom of a row taller than its text)
+          if (const auto* one = tj < static_cast<int>(_matrix->_array[i].size())
+                                  ? dynamic_cast<const MulticolumnAtom*>(_matrix->_array[i][tj].get())
+                                  : nullptr;
+              one != nullptr && one->rowSpan() == 1 && (one->valign() == 'm' || one->valign() == 'b' || one->valign() == 'f')) {
+            pendingSpans.push_back({wb, {i, tj, one->skipped(), 1, one->valign()}, boxarr[i][tj]->_height, boxarr[i][tj]->_depth});
+          }
           boxarr[i][tj] = wb;
           hb->add(wb);
 
           auto it = _vlines.find(j + 1);
           if (isLastVline && it != _vlines.end()) {
             auto vat = it->second;
-            vat->_height = lineHeight[i] + lineDepth[i] + Vsep->_height;
-            vat->_shift = lineDepth[i] + Vspace;
+            vat->_height = lineHeight[i] + lineDepth[i] + padTop[i] + padBot[i];
+            vat->_shift = lineDepth[i] + padBot[i];
+              vat->_row = i;
             auto vatBox = vat->createBox(env);
             hb->add(vatBox);
           }
@@ -918,9 +1238,38 @@ sptr<Box> MatrixAtom::createBoxInner(Env& env) {
 
         case AtomType::hline: {
           auto* at = (HlineAtom*)_matrix->_array[i][j].get();
-          at->setColor(LINE_COLOR);
+          if (isTransparent(at->ruleColor())) at->setColor(LINE_COLOR);   // its own colour, from when it was made
           if (i >= 1 && dynamic_cast<HlineAtom*>(_matrix->_array[i - 1][j].get()) != nullptr) {
             hb->add(sptrOf<StrutBox>(0.f, 2 * drt, 0.f, 0.f));
+          }
+          if (!at->pieces().empty() && cols > 0) {
+            // A rule of several pieces (tabularray's hline{2}={1-2,5}): each from the left edge of its
+            // first cell to the right edge of its last, less what leftpos / rightpos take off the
+            // padding on that side, all in this one row.
+            float done = 0;
+            for (const auto& p : at->pieces()) {
+              const int a = std::min(std::max(p.from, 0), cols - 1);
+              const int b = std::min(std::max(p.to, a), cols - 1);
+              float left = 0;
+              if (a > 0) {
+                for (int c = 0; c < a; c++) left += colWidth[c] + Hsep[c];
+                left += Hsep[a] / 2;
+              }
+              float right = 0;
+              for (int c = 0; c <= b; c++) right += colWidth[c] + Hsep[c];
+              right += b == cols - 1 ? Hsep[cols] : Hsep[b + 1] / 2;
+              const float leftPad = a == 0 ? Hsep[0] : Hsep[a] / 2;
+              const float rightPad = b == cols - 1 ? Hsep[cols] : Hsep[b + 1] / 2;
+              if (p.leftpos < 0) left += -p.leftpos * leftPad;
+              if (p.rightpos < 0) right -= -p.rightpos * rightPad;
+              if (right <= left || left < done) continue;
+              if (left > done) hb->add(sptrOf<StrutBox>(left - done, 0.f, 0.f, 0.f));
+              at->setWidth(right - left);
+              hb->add(at->createBox(env));
+              done = right;
+            }
+            j = cols;
+            break;
           }
           if (at->colStart() >= 0 && cols > 0) {
             // Partial rule: \cline{a-b}. Span left edge of column a to
@@ -963,15 +1312,52 @@ sptr<Box> MatrixAtom::createBoxInner(Env& env) {
     }
 
     if (boxarr[i][0]->_type != AtomType::hline) {
-      hb->_height = lineHeight[i] + Vspace;
-      hb->_depth = lineDepth[i] + Vspace;
+      hb->_height = lineHeight[i] + padTop[i];
+      hb->_depth = lineDepth[i] + padBot[i];
     }
+    // Where the baseline of the first and of the last row stand, from the top.
+    if (boxarr[i][0]->_type != AtomType::hline) {
+      const float at = vb->_height + vb->_depth + hb->_height;
+      if (!seenRow) firstBaseline = at;
+      lastBaseline = at;
+      seenRow = true;
+    }
+    rowH[i] = hb->_height + hb->_depth;
     vb->add(hb);
+  }
+
+  // Each cell that spans rows now fills the rows it covers and stands in them where its `valign` says.
+  for (const auto& p : pendingSpans) {
+    float whole = 0.f;
+    for (int r = p.span.row; r < p.span.row + p.span.rows; r++) whole += rowH[r];
+    const auto sep = [&](int r, bool above) {
+      const auto it = _matrix->_rowSeps.find(r);
+      if (it == _matrix->_rowSeps.end()) return 0.f;
+      const Dimen& d = above ? it->second.first : it->second.second;
+      return d.isValid() ? Units::fsize(d, env) : 0.f;
+    };
+    const float topEdge = sep(p.span.row, true);
+    const float bottomEdge = whole - sep(p.span.row + p.span.rows - 1, false);
+    const float baseline = lineHeight[p.span.row] + padTop[p.span.row];
+    float shift = 0.f;
+    if (p.span.valign == 'm') {
+      shift = (topEdge + bottomEdge) / 2.f - (baseline + (p.depth - p.height) / 2.f);
+    } else if (p.span.valign == 'b' || p.span.valign == 'f') {
+      shift = bottomEdge - p.depth - baseline;
+    }
+    p.wb->extend(whole - rowH[p.span.row], shift);
   }
 
   totalHeight = vb->_height + vb->_depth;
 
-  const auto axis = env.axisHeight();
+  const auto axis = _matType == MatrixType::smallMatrix ? _baseAxis : env.axisHeight();
+  if (_matrix->_vpos != 'c' && seenRow) {
+    // tabular[t] and [b]: the baseline of the first row or of the last.
+    const float baseline = _matrix->_vpos == 't' ? firstBaseline : lastBaseline;
+    vb->_height = baseline;
+    vb->_depth = totalHeight - baseline;
+    return vb;
+  }
   vb->_height = totalHeight / 2 + axis;
   vb->_depth = totalHeight / 2 - axis;
 
@@ -979,14 +1365,31 @@ sptr<Box> MatrixAtom::createBoxInner(Env& env) {
 }
 
 sptr<Box> MatrixAtom::createBox(Env& env) {
+  sptr<Box> box = createBoxStyled(env);
+  if (_flow) {
+    if (const auto rows = std::dynamic_pointer_cast<VBox>(box)) rows->_flow = true;
+  }
+  return box;
+}
+
+sptr<Box> MatrixAtom::createBoxStyled(Env& env) {
+  _baseEm = env.em();
+  _baseAxis = env.axisHeight();
+  for (const auto& [col, style] : _matrix->_vlineStyles) {
+    const auto it = _vlines.find(col);
+    if (it != _vlines.end()) it->second->setStyle(style);
+  }
+  _texRows = _spacing == RowSpacing::sub ||
+             (_spacing != RowSpacing::content && env.style() < TexStyle::script);
   if (_matType == MatrixType::smallMatrix) {
     return env.withStyle(TexStyle::script, [this](auto& script) { return createBoxInner(script); });
-  } /* else if (_matType == MatrixType::matrix) {
-    return env.withStyle(
-      TexStyle::text,
-      [this](auto& text) { return createBoxInner(text); }
-    );
-  }*/
+  }
+  // The cells of an array or matrix are `$...$`, which TeX begins in text
+  // style, whatever the display around the matrix is.
+  if (_spacing == RowSpacing::strut && env.style() < TexStyle::text) {
+    const TexStyle text = env.style() == TexStyle::display ? TexStyle::text : TexStyle::text1;
+    return env.withStyle(text, [this](auto& inner) { return createBoxInner(inner); });
+  }
   return createBoxInner(env);
 }
 
@@ -1086,14 +1489,19 @@ sptr<Box> HdotsforAtom::createBox(Env& env) {
 }
 
 float VlineAtom::getWidth(Env& env) const {
-  return _n == 0 ? 0 : env.ruleThickness() * (3 * _n - 2);
+  const float drt = _thickness.isValid() ? Units::fsize(_thickness, env) : env.ruleThickness();
+  return _n == 0 ? 0 : drt * (3 * _n - 2);
 }
 
 sptr<Box> VlineAtom::createBox(Env& env) {
   if (_n == 0) return StrutBox::empty();
+  // A row the rule does not run through keeps the room it takes.
+  if (!_rows.empty() && !(_row >= 0 && static_cast<std::size_t>(_row) < _rows.size() && _rows[_row])) {
+    return sptrOf<StrutBox>(getWidth(env), 0.f, 0.f, 0.f);
+  }
 
-  const auto drt = env.ruleThickness();
-  auto rb = sptrOf<RuleBox>(_height, drt, _shift, MatrixAtom::LINE_COLOR, true);
+  const float drt = _thickness.isValid() ? Units::fsize(_thickness, env) : env.ruleThickness();
+  auto rb = sptrOf<RuleBox>(_height, drt, _shift, _hasColour ? _colour : MatrixAtom::LINE_COLOR, true);
   if (_dashed) rb->setDash(Units::fsize(UnitType::em, 0.35f, env));
   auto sep = sptrOf<StrutBox>(2 * drt, 0.f, 0.f, 0.f);
   auto hb = sptrOf<HBox>();
@@ -1109,14 +1517,18 @@ SpaceAtom MultlineAtom::_vsep_in(UnitType::ex, 0.f, 1.f, 0.f);
 
 sptr<Box> MultlineAtom::createBox(Env& env) {
   float tw = env.textWidth();
-  if (tw == POS_INF || _lineType == MultiLineType::gathered)
-    return MatrixAtom(_isPartial, _column, "").createBox(env);
+  if (tw == POS_INF || _lineType == MultiLineType::gathered) {
+    // amsmath's gathered: one centred column and no padding at its sides (an array column has \arraycolsep at each)
+    MatrixAtom lines(_isPartial, _column, MatrixType::matrix);
+    lines.setRowSpacing(RowSpacing::jot);
+    return lines.createBox(env);
+  }
 
   auto vb = sptrOf<VBox>();
-  // An empty line's cell is null.
+  // An empty line's cell is null, or not there at all.
   const auto cell = [&](size_t row) -> sptr<Atom> {
-    const auto& a = _column->_array[row][0];
-    return a != nullptr ? a : sptrOf<EmptyAtom>();
+    const auto& cells = _column->_array[row];
+    return !cells.empty() && cells[0] != nullptr ? cells[0] : sptrOf<EmptyAtom>();
   };
   auto atom = cell(0);
   Alignment alignment = _lineType == MultiLineType::gather ? Alignment::center : Alignment::left;
@@ -1133,10 +1545,14 @@ sptr<Box> MultlineAtom::createBox(Env& env) {
   // A line of the measure's width, with the row's number or \tag flush at
   // its right end.
   const auto line = [&](size_t row, const sptr<Atom>& a, Alignment al) -> sptr<Box> {
-    auto box = sptrOf<HBox>(a->createBox(env), tw, al);
+    const sptr<Box> formula = a->createBox(env);
+    auto box = sptrOf<HBox>(formula, tw, al);
     const auto tag = _column->_rowTags.find(static_cast<int>(row));
     if (tag == _column->_rowTags.end() || tag->second == nullptr) return box;
     auto number = tag->second->createBox(env);
+    // (The number, and the formula it belongs to, for the display skips: see DisplayAtom.)
+    gDisplayFormulaWidth = formula->_width;
+    gDisplayNumberWidth = number->_width;
     auto both = sptrOf<HBox>();
     both->add(box);
     both->add(sptrOf<StrutBox>(-number->_width, 0.f, 0.f, 0.f));
@@ -1144,15 +1560,27 @@ sptr<Box> MultlineAtom::createBox(Env& env) {
     return both;
   };
 
-  vb->add(line(0, atom, alignment));
+  auto above = line(0, atom, alignment);
+  vb->add(above);
   gapAfter(0);
   auto Vsep = _vsep_in.createBox(env);
+  // What goes between two lines: amsmath's (RowSpacing::jot), except in a
+  // script, where it is the engine's.
+  const bool texRows = env.style() < TexStyle::script;
+  const auto between = [&](const sptr<Box>& upper, const sptr<Box>& lower) -> sptr<Box> {
+    if (!texRows) return Vsep;
+    const float em = env.em();
+    const float glue = 1.5f * em - upper->_depth - lower->_height;
+    return sptrOf<StrutBox>(0.f, glue >= 0.3f * em ? glue : 0.4f * em, 0.f, 0.f);
+  };
   for (size_t i = 1; i < _column->rows() - 1; i++) {
     atom = cell(i);
     alignment = Alignment::center;
     if (atom->_alignment != Alignment::none) alignment = atom->_alignment;
-    vb->add(Vsep);
-    vb->add(line(i, atom, alignment));
+    auto below = line(i, atom, alignment);
+    vb->add(between(above, below));
+    vb->add(below);
+    above = below;
     gapAfter(i);
   }
 
@@ -1160,8 +1588,9 @@ sptr<Box> MultlineAtom::createBox(Env& env) {
     atom = cell(_column->rows() - 1);
     alignment = _lineType == MultiLineType::gather ? Alignment::center : Alignment::right;
     if (atom->_alignment != Alignment::none) alignment = atom->_alignment;
-    vb->add(Vsep);
-    vb->add(line(_column->rows() - 1, atom, alignment));
+    auto below = line(_column->rows() - 1, atom, alignment);
+    vb->add(between(above, below));
+    vb->add(below);
   }
 
   float h = vb->_height + vb->_depth;

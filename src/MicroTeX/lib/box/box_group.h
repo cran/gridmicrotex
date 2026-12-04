@@ -98,6 +98,8 @@ public:
    *  breaker breaks each one that is too wide. Any other VBox -- a
    *  fraction, \underline, an accent -- is one box to it, as in TeX. */
   bool _rows = false;
+  /** A list's items: one box, but a column of multicols may break between its rows. */
+  bool _flow = false;
 
   VBox() : _leftMostPos(F_MAX), _rightMostPos(F_MIN) {}
 
@@ -327,6 +329,7 @@ public:
 class WrapperBox : public DecorBox {
 private:
   float _l;
+  float _dy = 0;
   color _fg = 0, _bg = 0;
 
 public:
@@ -348,6 +351,12 @@ public:
   inline void setForeground(color fg) { _fg = fg; }
 
   inline void setBackground(color bg) { _bg = bg; }
+
+  /** A cell that spans rows: its fill goes `extraDepth` further down, over the rows below it, and its text `shift` down. */
+  inline void extend(float extraDepth, float shift) {
+    _depth += extraDepth;
+    _dy = shift;
+  }
 
   void addInsets(float l, float t, float r, float b);
 

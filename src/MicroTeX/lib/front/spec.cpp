@@ -45,8 +45,10 @@ struct Table {
   std::unordered_map<std::string, EnvSpec> envs;
 
   void add(std::initializer_list<const char*> names, const char* args,
-           Shape shape = Shape::prefix, Bare bare = Bare::none, bool special = false) {
+           Shape shape = Shape::prefix, Bare bare = Bare::none, bool special = false,
+           Role role = Role::none) {
     CommandSpec spec;
+    spec.role = role;
     spec.shape = shape;
     spec.args = parseArgs(args);
     spec.bare = bare;
@@ -63,6 +65,11 @@ struct Table {
     for (const char* name : names) envs[name] = spec;
   }
 
+  /** Sets `member` on environments already registered. */
+  void mark(std::initializer_list<const char*> names, bool EnvSpec::*member) {
+    for (const char* name : names) envs.at(name).*member = true;
+  }
+
   Table() {
     // --- in the order of lib/macro/macro_def.cpp -------------------------
     add({"rule"}, "Ddd");
@@ -71,6 +78,17 @@ struct Table {
     add({"includegraphics"}, "RRu");
     // The directories later images are looked for in; the lowering keeps them.
     add({"graphicspath", "gmarraystretch"}, "r");
+    // The rows of the array that comes next: jot (amsmath's, \openup\jot) or
+    // sub (\substack's), as the prelude's split and substack say.
+    add({"gmrows"}, "r");
+    // `\extracolsep{len}` in an @ column, kept for the matrix to read: it widens the gaps between the columns after it.
+    add({"gmextracolsep"}, "r");
+    // The code of an alltt or a Verbatim with commandchars, as the parser puts it back (Parser::commandLines()): one
+    // \gmcodeline a line, and in it the text between the commands as \gmlit{hex}, which is set as typed.
+    add({"gmlit"}, "r");
+    add({"gmcodeline"}, "t");
+    // The cell a tblr's `cmd=` is applied to: `\cmd{\gmcell}`.
+    add({"gmcell"}, "");
     add({"cfrac"}, "Rmm");
     add({"xleftarrow", "xrightarrow", "xleftrightarrow", "xRightarrow", "xLeftarrow",
          "xLeftrightarrow", "xhookleftarrow", "xhookrightarrow", "xmapsto",
@@ -100,18 +118,20 @@ struct Table {
     // where the text sits against its rows, which it is not set to.
     add({"multirow"}, "rRrRc");
     // Rules end the row they are in, as they did in the old parser.
-    add({"hline", "thickhline", "hdashline"}, "", Shape::prefix, Bare::none, true);
-    add({"cline"}, "r", Shape::prefix, Bare::none, true);
+    add({"hline", "thickhline", "hdashline"}, "", Shape::prefix, Bare::none, true, Role::rule);
+    add({"cline"}, "r", Shape::prefix, Bare::none, true, Role::rule);
     // booktabs' rule of a given thickness, and the space above and below.
-    add({"specialrule"}, "ddd", Shape::prefix, Bare::none, true);
+    add({"specialrule"}, "ddd", Shape::prefix, Bare::none, true, Role::rule);
     // booktabs' \addlinespace[len]: space between two rows, as a rule that
     // draws nothing.
-    add({"addlinespace"}, "D", Shape::prefix, Bare::none, true);
+    add({"addlinespace"}, "D", Shape::prefix, Bare::none, true, Role::rule);
     // A longtable's markers: each ends the row it is in, as a rule does, and
     // names the group of rows that ends there.
     add({"endhead", "endfirsthead", "endfoot", "endlastfoot"}, "", Shape::prefix, Bare::none,
-        true);
+        true, Role::rule);
     add({"rowcolor", "columncolor", "arrayrulecolor", "cellcolor"}, "r");
+    // xcolor's table option: \rowcolors[commands]{first row}{odd colour}{even colour}, for the tables after it.
+    add({"rowcolors"}, "Rrrr");
     add({"newcolumntype"}, "rr");
     add({"color"}, "r", Shape::groupDeclaration);
     // fontspec's and unicode-math's: a font for a role -- body, \textsf,
@@ -158,16 +178,20 @@ struct Table {
     // Links: the look of one, as hyperref's colorlinks and the url package
     // set it (the lowering builds it). A URL reads its specials as text.
     add({"url"}, "u");
-    // Small capitals, as the lowering fakes them; \gmtheorem is the head of
-    // a theorem, which the expander's newtheorem writes.
+    // Small capitals, as the lowering fakes them.
     add({"textsc"}, "t");
     add({"scshape"}, "", Shape::declaration);
-    add({"gmtheorem"}, "rrrrr");
+    // The date, as LaTeX prints it (`May 16, 2026`), which \date's default is.
+    add({"today"}, "");
     add({"href"}, "uc");
     // Its argument is its own delimited text (the parser reads it).
     add({"verb"}, "v");
+    // The inline code of listings, minted and fancyvrb: options and the language come first, then the code between
+    // a delimiter (or braces), which the parser reads as \verb's.
+    add({"lstinline", "Verb"}, "Rv");
+    add({"mintinline"}, "Rrv");
     // booktabs' \cmidrule, which the parser reads as \cline.
-    add({"cmidrule"}, "r", Shape::prefix, Bare::none, true);
+    add({"cmidrule"}, "r", Shape::prefix, Bare::none, true, Role::rule);
     add({"left", "middle", "right"}, "l", Shape::prefix, Bare::none, true);
     add({"mathop", "mathpunct", "mathord", "mathrel", "mathinner", "mathbin", "mathopen",
          "mathclose"},
@@ -182,7 +206,7 @@ struct Table {
     add({"mathnormal", "mathrm", "mathbf", "mathit", "mathcal", "mathscr", "mathfrak",
          "mathbb", "mathsf", "mathtt", "mathbfit", "mathbfcal", "mathbffrak", "mathsfbf",
          "mathbfsf", "mathsfit", "mathsfbfit", "mathbfsfit", "Bbb", "mathds", "bold",
-         "boldsymbol", "bm", "pmb"},
+         "boldsymbol", "bm", "pmb", "symbf"},
         "c");
     add({"mbox", "text", "textit", "textbf", "textsf", "texttt", "textrm", "textnormal"}, "t");
     // \intertext ends the row it is in, as a rule does.
@@ -203,6 +227,7 @@ struct Table {
     add({"everymath"}, "r");
     add({"dnomstyle", "numstyle", "substyle", "supstyle"}, "m");
     add({"definecolor"}, "rrr");
+    add({"colorlet"}, "rr");
     add({"fgcolor", "bgcolor", "textcolor", "colorbox"}, "rc");
     add({"fcolorbox"}, "rrc");
     add({",", ":", ";", "thinspace", "medspace", "thickspace", "!", "negthinspace",
@@ -218,7 +243,7 @@ struct Table {
     add({"kern", "mkern", "hskip", "mskip"}, "", Shape::prefix, Bare::dimen);
     add({"char"}, "", Shape::prefix, Bare::number);
     add({"roman", "Roman"}, "r");
-    add({"surd", "lmoustache", "rmoustache", "-", "nbsp", "joinrel", "underscore",
+    add({"surd", "lmoustache", "rmoustache", "-", "nbsp", "gmdots", "joinrel", "underscore",
          "sp@breve", "nokern"},
         "");
     add({"st"}, "c");
@@ -242,25 +267,41 @@ struct Table {
         true);
     add({"noindent"}, "", Shape::prefix, Bare::none, true);
     // Centres the lines of a document until the end of its group.
-    add({"centering", "raggedleft", "raggedright"}, "", Shape::prefix, Bare::none, true);
+    add({"centering", "raggedleft", "raggedright"}, "", Shape::prefix, Bare::none, true, Role::lineAlignment);
     // A float's caption: a line of text, unnumbered, where it is written.
     add({"caption"}, "Rt", Shape::prefix, Bare::none, true);
     // Commands a single grob cannot carry out: there is no bibliography to
     // cite, no counter to refer to and no page to put a note on. Each is
     // read so that it warns and draws what LaTeX draws when it cannot
     // resolve one, instead of coming out red as an unknown command.
-    add({"ref", "pageref", "eqref"}, "r", Shape::prefix, Bare::none, true);
-    add({"cite"}, "Rr", Shape::prefix, Bare::none, true);
+    add({"ref", "pageref", "eqref", "subref"}, "r", Shape::prefix, Bare::none, true);
+    // cleveref's and hyperref's references, which name the kind of what they refer to.
+    add({"cref", "Cref", "autoref"}, "r", Shape::prefix, Bare::none, true, Role::crossReference);
+    add({"crefrange", "Crefrange"}, "rr", Shape::prefix, Bare::none, true, Role::crossReference);
+    // The floats say what a \caption numbers: the prelude's figure, table, subfigure and subtable.
+    add({"gmfloat", "gmsubfloat"}, "r");
+    // multicol's \columnbreak: where the columns of a multicols are cut.
+    add({"columnbreak"}, "");
+    add({"cite"}, "Rr", Shape::prefix, Bare::none, true, Role::citation);
     // natbib's: \citep[post]{keys} or \citep[pre][post]{keys}.
-    add({"citep", "citet", "citealp"}, "RRr", Shape::prefix, Bare::none, true);
-    add({"footnote"}, "Rt", Shape::prefix, Bare::none, true);
+    add({"citep", "citet", "citealp"}, "RRr", Shape::prefix, Bare::none, true, Role::citation);
+    // The page notes (the prelude's \footnote and kin): the mark, then the note.
+    add({"gmfootnote", "gmfootnotetext"}, "rt", Shape::prefix, Bare::none, true);
+    add({"gmfootnotemark"}, "r");
     // Equation numbers: the lowering numbers the displays of an input and
     // keeps the labels, which a reference then names. The starred form of tag is
     // the expander's gmtagstar.
     add({"tag", "gmtagstar"}, "t");
     add({"notag", "nonumber"}, "");
     add({"label"}, "r");
-    add({"setcounter"}, "rr");
+    // thebibliography's \bibitem{key}{label}, which the prelude writes.
+    add({"gmbibitem"}, "rr");
+    add({"newlength"}, "r");
+    add({"setlength", "addtolength"}, "rr");
+    add({"setcounter", "addtocounter", "gmnewcounter"}, "rr");
+    add({"stepcounter", "gmcurrentlabel", "gmlabelkind", "value", "arabic", "roman", "Roman", "alph", "Alph", "fnsymbol"}, "r");
+    // amsmath's subequations, which the prelude writes with these two.
+    add({"gmsubeqbegin", "gmsubeqend"}, "");
     add({"hspace", "vspace"}, "d");
     // --- our own (lib/atom/) ----------------------------------------------
     add({"gmfontfamily"}, "rt");
@@ -276,6 +317,11 @@ struct Table {
     // baseline of lines around it to align to).
     env({"aligned", "gathered"}, "R", EnvBody::alignment);
     env({"alignat"}, "r", EnvBody::alignment);
+    // The cases package's numbered cases: {left side}, then rows of a case
+    // and its explanation, each with a number (a lettered one in subnumcases).
+    env({"numcases", "subnumcases"}, "r", EnvBody::alignment);
+    envs["numcases"].textAfterFirst = true;
+    envs["subnumcases"].textAfterFirst = true;
     env({"array", "alignedat"}, "Rr", EnvBody::alignment);
     // As array, but its cells are text, as LaTeX's are.
     env({"tabular"}, "Rr", EnvBody::alignment, true);
@@ -286,13 +332,34 @@ struct Table {
     env({"longtable"}, "Rr", EnvBody::alignment, true);
     // tabularray's tables, as tinytable writes them: [options]{spec}.
     env({"tblr", "talltblr", "longtblr"}, "Rr", EnvBody::alignment, true);
-    env({"itemize", "enumerate", "description"}, "", EnvBody::raw, true);
+    env({"itemize", "enumerate", "description", "tablenotes"}, "", EnvBody::raw, true);
     env({"verbatim", "verbatim*"}, "", EnvBody::verbatim, true);
+    // The code of listings (`[options]`), fancyvrb and minted (`[options]{language}`): set as verbatim is.
+    env({"lstlisting", "Verbatim", "Verbatim*"}, "R", EnvBody::verbatim, true);
+    env({"minted"}, "Rr", EnvBody::verbatim, true);
+    // alltt: verbatim whose backslash and braces keep their meaning, so its commands act.
+    env({"alltt"}, "", EnvBody::verbatim, true);
+    // The comment package's: the body is skipped.
+    env({"comment"}, "", EnvBody::verbatim, true);
+    // article's quote, quotation and verse: a body of paragraphs between margins.
+    env({"quote", "quotation", "verse"}, "", EnvBody::text);
     // Commutative diagrams: amscd's, and tikz-cd's, which a handler reads
     // whole (its options and arrows are in the body).
-    env({"CD", "tikzcd"}, "", EnvBody::raw);
+    env({"CD", "tikzcd", "tikzpicture"}, "", EnvBody::raw);
     // [position][height][inner position]{width}: a box of paragraphs.
     env({"minipage"}, "RDRd", EnvBody::text);
+    // [keys]: tcolorbox's framed box of paragraphs, with the keys that change how it is drawn.
+    env({"tcolorbox", "mdframed"}, "R", EnvBody::text);
+    // {columns}[header]: multicol's balanced columns.
+    env({"multicols"}, "rR", EnvBody::text);
+
+    // --- what the lowering does with them ----------------------------------
+    mark({"itemize", "enumerate", "description", "tablenotes", "verbatim", "verbatim*", "lstlisting", "Verbatim",
+          "Verbatim*", "minted", "alltt", "tcolorbox", "mdframed", "multicols", "quote", "quotation", "verse"},
+         &EnvSpec::apart);
+    mark({"comment"}, &EnvSpec::dropped);
+    mark({"alltt"}, &EnvSpec::commandsAct);
+    mark({"tblr", "talltblr", "longtblr"}, &EnvSpec::tblr);
   }
 };
 
@@ -320,42 +387,48 @@ bool isHeadingLine(const std::string& name) {
   return level >= 0 && level < 3;
 }
 
-bool isFloatEnvironment(const std::string& name) {
-  return name == "table" || name == "table*" || name == "figure" || name == "figure*";
+bool isVerbatimEnvironment(const std::string& name) {
+  const EnvSpec* spec = findEnvironment(name);
+  return spec != nullptr && spec->body == EnvBody::verbatim && !spec->dropped;
 }
 
-bool isBlockEnvironment(const std::string& name) {
-  return name == "abstract" || name == "thebibliography" || name == "proof";
+bool isTextTable(const std::string& name) {
+  const EnvSpec* spec = findEnvironment(name);
+  return spec != nullptr && spec->body == EnvBody::alignment && spec->textInText && !spec->tblr;
+}
+
+bool isSetApart(const std::string& name) {
+  const EnvSpec* spec = findEnvironment(name);
+  return spec != nullptr && spec->apart;
+}
+
+std::vector<std::string> verbatimEnvironmentNames() {
+  std::vector<std::string> names;
+  for (const auto& kv : table().envs) {
+    if (kv.second.body == EnvBody::verbatim && !kv.second.commandsAct) names.push_back(kv.first);
+  }
+  return names;
+}
+
+static bool hasRole(const std::string& name, Role role) {
+  const CommandSpec* spec = findCommand(name);
+  return spec != nullptr && spec->role == role;
+}
+
+bool isCrossReference(const std::string& name) {
+  return hasRole(name, Role::crossReference);
 }
 
 bool isCitation(const std::string& name) {
-  return name == "cite" || name == "citep" || name == "citet" || name == "citealp";
+  return hasRole(name, Role::citation);
 }
 
 bool isRule(const std::string& name) {
-  return name == "hline" || name == "thickhline" || name == "hdashline" || name == "cline" || name == "specialrule" ||
-         name == "addlinespace" || name == "endhead" || name == "endfirsthead" ||
-         name == "endfoot" || name == "endlastfoot";
+  return hasRole(name, Role::rule);
 }
 
 bool isLineAlignment(const std::string& name) {
-  return name == "centering" || name == "raggedleft" || name == "raggedright";
-}
-
-bool isDisplayEnvironment(const std::string& name) {
-  static const std::set<std::string> display = {
-    // Built by the engine.
-    "align", "alignat", "flalign", "gather", "multline",
-    // Written in LaTeX by the prelude.
-    "displaymath", "equation", "eqnarray"};
-  const bool starred = name.size() > 1 && name.back() == '*';
-  return display.count(starred ? name.substr(0, name.size() - 1) : name) > 0;
-}
-
-bool isNumberedEnvironment(const std::string& name) {
-  static const std::set<std::string> numbered = {"align",  "alignat",  "flalign",
-                                                  "gather", "multline", "eqnarray"};
-  return numbered.count(name) > 0;
+  return hasRole(name, Role::lineAlignment);
 }
 
 const CommandSpec* findCommand(const std::string& name) {

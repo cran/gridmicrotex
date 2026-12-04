@@ -1,4 +1,5 @@
 #include "atom/atom_delim.h"
+#include "atom/atom_row.h"
 
 #include "atom/atom_basic.h"
 
@@ -6,6 +7,7 @@
 #include "box/box_group.h"
 #include "box/box_single.h"
 #include "env/env.h"
+#include "env/units.h"
 
 using namespace microtex;
 
@@ -40,26 +42,34 @@ sptr<Box> OverUnderBar::createBox(Env& env) {
 }
 
 sptr<Box> OverUnderDelimiter::createBox(Env& env) {
-  const auto base = _base->createBox(env);
+  // (a lone letter has the italic correction TeX sets after it, as clean_box takes it)
+  const auto base = RowAtom::withItalic(_base)->createBox(env);
+  // A brace, a parenthesis or an arrow over or under a base is a stretched accent: LuaLaTeX with unicode-math (\mathover and
+  // \mathunder) makes it as long as the base and as wide as the base too, however short that is (`\overbrace{a}` is as wide as
+  // `a`, where pdflatex's brace is 18pt), the glyph hanging over the sides.
   const auto delim = microtex::createHDelim(_delim, env, base->_width);
-  base->_shift = (delim->_width - base->_width) / 2;
+  delim->_shift = (base->_width - delim->_width) / 2;
 
   const auto vbox = sptrOf<VBox>();
   if (_over) {
     vbox->add(delim);
-    const auto kern = SpaceAtom(UnitType::ex, 0.f, -1.f, 0.f).createBox(env);
+    // The glyph sits on the base as an accent does: 4.5pt of its height are in front of the base's top (measured against LuaLaTeX
+    // for braces, parentheses and arrows round `abc`, `x` and a fraction, within 0.1pt)
+    const auto kern = SpaceAtom(UnitType::em, 0.f, -0.45f, 0.f).createBox(env);
     vbox->add(kern);
     vbox->add(base);
     const auto h = vbox->_height + vbox->_depth;
     vbox->_depth = base->_depth;
     vbox->_height = h - vbox->_depth;
   } else {
+    // and under it, with nothing between
     vbox->add(base);
     vbox->add(delim);
     const auto h = vbox->_height + vbox->_depth;
     vbox->_height = base->_height;
     vbox->_depth = h - vbox->_height;
   }
+  vbox->_width = base->_width;
 
   return vbox;
 }

@@ -2,6 +2,8 @@
 
 #include "atom/atom_basic.h"
 #include "atom/atom_char.h"
+#include "atom/atom_font.h"
+#include "atom/atom_misc.h"
 #include "atom/atom_space.h"
 #include "atom/atom_text.h"
 #include "box/box_group.h"
@@ -21,6 +23,11 @@ bool AtomDecor::isChar() const {
 bool AtomDecor::isMathMode() const {
   if (!isChar()) return false;
   return static_cast<CharSymbol*>(_atom.get())->isMathMode();
+}
+
+bool AtomDecor::isWrappedMathChar() const {
+  const auto* f = dynamic_cast<const FontStyleAtom*>(_atom.get());
+  return f != nullptr && f->loneMathChar() != nullptr;
 }
 
 Char AtomDecor::getChar(Env& env) const {
@@ -72,6 +79,17 @@ bitset<16> RowAtom::_ligKernSet = bitset<16>()
   .set(static_cast<i8>(AtomType::closing))
   .set(static_cast<i8>(AtomType::punctuation));
 // clang-format on
+
+sptr<Atom> RowAtom::withItalic(const sptr<Atom>& atom) {
+  const auto* c = dynamic_cast<const CharSymbol*>(atom.get());
+  if (c == nullptr) {
+    // A font command round one character is set as the character is.
+    const auto* f = dynamic_cast<const FontStyleAtom*>(atom.get());
+    return f != nullptr && f->loneMathChar() != nullptr ? sptrOf<RowAtom>(atom) : atom;
+  }
+  if (!c->isMathMode()) return atom;
+  return sptrOf<RowAtom>(atom);
+}
 
 RowAtom::RowAtom(const sptr<Atom>& atom)
     : _breakable(true), _previousAtom(nullptr), _lookAtLastAtom(false) {
@@ -256,8 +274,31 @@ void RowAtom::assignBidiLevels(const std::vector<std::uint8_t>& lv, std::size_t&
   _bidiLevel = subtreeLevel(lv, start, cursor);
 }
 
+// A letter or digit of the upright alphabets (ASCII, bold, sans-serif, monospace): LuaLaTeX with unicode-math sets no italic
+// correction after one (`\mathrm{ff}` is two f's of 3.06pt), where the slanted letters, script, fraktur and double-struck ones keep it.
+static bool uprightLetter(const CharBox& cb) {
+  if (cb.slanted()) return false;
+  const c32 u = cb.mappedCode();
+  return u < 0x80 || (u >= 0x1D400 && u <= 0x1D433) || (u >= 0x1D5A0 && u <= 0x1D607) || (u >= 0x1D670 && u <= 0x1D6A3) ||
+         (u >= 0x1D7CE && u <= 0x1D7FF);
+}
+
 sptr<Box> RowAtom::createBox(Env& env) {
   auto hbox = sptrOf<HBox>();
+
+  // \dots is set once the atom after it is known (amsmath looks at the next token): the first that is not a space
+  for (std::size_t i = 0; i < _elements.size(); i++) {
+    const auto* dots = dynamic_cast<const DotsAtom*>(_elements[i].get());
+    if (dots == nullptr) continue;
+    sptr<Atom> next;
+    for (std::size_t j = i + 1; j < _elements.size(); j++) {
+      const auto& el = _elements[j];
+      if (dynamic_cast<const SpaceAtom*>(el.get()) != nullptr || dynamic_cast<const BreakMarkAtom*>(el.get()) != nullptr) continue;
+      next = el;
+      break;
+    }
+    _elements[i] = dots->pick(next);
+  }
 
   // Bidirectional levels were resolved once for the whole formula, before
   // any box was built -- see the pre-pass in src/parse_latex.cpp. They are
@@ -413,19 +454,19 @@ sptr<Box> RowAtom::createBox(Env& env) {
       }
     }
 
-    // 7. Add italic
+    // 7. Add italic. After a math character with no script of its own TeX sets a kern of the
+    // character's italic correction (TeXbook, Appendix G, rule 17), so F is wider than its glyph
+    // and f( stands further apart. A character with a script is a ScriptsAtom, which places the
+    // correction itself.
     curr->setPreviousAtom(_previousAtom);
     auto box = curr->createBox(env);
-    /* FIXME
-     * In most cases we don't care the italic corrections
-     * on math environment, although it is looks crappy
+    // (LuaLaTeX with unicode-math sets it after a slanted letter only: \mathrm{ff} is 6.12pt, two upright f's with no correction,
+    // where it was 7.63 here. \mathit is the default italic here, so a word in it is set as the bare letters; LuaLaTeX's own
+    // \mathit{ff} is 9.44pt against 11.60 for ff.)
     if (auto cb = dynamic_cast<CharBox*>(box.get());
-      cb != nullptr
-      && curr->isMathMode()
-      && nextAtom != nullptr
-      && nextAtom->isChar()) {
+        cb != nullptr && !uprightLetter(*cb) && (curr->isMathMode() || (curr->isWrappedMathChar() && cb->slanted()))) {
       kern += cb->italic();
-    }*/
+    }
 
     // 8. Append atom's box and kerning to horizontal box
     hbox->add(box);

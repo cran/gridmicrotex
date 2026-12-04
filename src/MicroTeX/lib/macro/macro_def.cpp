@@ -4,6 +4,7 @@
 #include "macro/macro_colors.h"
 #include "macro/macro_delims.h"
 #include "macro/macro_diagram.h"
+#include "macro/macro_tikz.h"
 #include "macro/macro_env.h"
 #include "macro/macro_fonts.h"
 #include "macro/macro_frac.h"
@@ -93,11 +94,15 @@ map<string, MacroInfo*> MacroInfo::_commands{
   mac(2, macro_alignedatATATenv, "alignedat@@env"),
   mac(2, macro_multlineATATenv, "multline@@env"),
   mac(2, macro_gatherATATenv, "gather@@env"),
+  mac(2, macro_numcasesATATenv, "numcases@@env"),
+  mac(2, macro_numcasesATATenv, "subnumcases@@env"),
   mac(2, macro_gatheredATATenv, "gathered@@env"),
   mac(1, macro_itemizeATATenv, "itemize@@env"),
   mac(1, macro_enumerateATATenv, "enumerate@@env"),
   mac(1, macro_descriptionATATenv, "description@@env"),
+  mac(1, macro_tablenotesATATenv, "tablenotes@@env"),
   mac(1, macro_tikzcdATATenv, "tikzcd@@env"),
+  mac(1, macro_tikzpictureATATenv, "tikzpicture@@env"),
   mac(1, macro_CDATATenv, "CD@@env"),
   mac(3, macro_multicolumn, "multicolumn"),
   mac(0, macro_hline, "hline"),
@@ -105,6 +110,7 @@ map<string, MacroInfo*> MacroInfo::_commands{
   mac(0, macro_hdashline, "hdashline"),
   mac(3, macro_specialrule, "specialrule"),
   mac(1, macro_cline, "cline"),
+  mac(1, macro_cmidrule, "cmidrule"),
   mac(3, macro_multirow, "multirow"),
   mac(1, macro_rowcolor, "rowcolor"),
   mac(1, macro_columnbg, "columncolor"),
@@ -188,15 +194,16 @@ map<string, MacroInfo*> MacroInfo::_commands{
   mac(1, macro_Bbb, "Bbb"),
   mac(1, macro_mathds, "mathds"),
   mac(1, macro_bold, "bold"),
-  mac(1, macro_bold, "boldsymbol"),
+  mac(1, macro_bm, "boldsymbol"),
   // \bm (from the bm package) and \pmb (from amsbsy) are the canonical
   // bold-math commands in modern LaTeX. Both alias to the same
   // bold-font switch as \boldsymbol so real-world source compiles
   // without needing user-side rewrites. The visual output is identical
   // to \mathbf for the glyphs we ship; that's a closer match to LaTeX
   // semantics than the previous behaviour of leaving them undefined.
-  mac(1, macro_bold, "bm"),
-  mac(1, macro_bold, "pmb"),
+  mac(1, macro_bm, "bm"),
+  mac(1, macro_bm, "pmb"),
+  mac(1, macro_symbf, "symbf"),
   // endregion
   // region nested styles
   mac(1, macro_text, "mbox"),
@@ -257,6 +264,7 @@ map<string, MacroInfo*> MacroInfo::_commands{
   // endregion
   // region colors
   mac(3, macro_definecolor, "definecolor"),
+  mac(2, macro_colorlet, "colorlet"),
   mac(2, macro_fgcolor, "fgcolor"),
   mac(2, macro_bgcolor, "bgcolor"),
   mac(2, macro_textcolor, "textcolor"),
@@ -312,6 +320,7 @@ map<string, MacroInfo*> MacroInfo::_commands{
   mac(1, macro_uline, "uline"),
   mac(6, macro_zstack, "stackinset"),
   mac(0, macro_nbsp, "nbsp"),
+  mac(0, macro_gmdots, "gmdots"),
   mac(1, macro_sqrt, "sqrtsign"),
   mac(0, macro_joinrel, "joinrel"),
   mac(1, macro_hvspace, "hspace"),

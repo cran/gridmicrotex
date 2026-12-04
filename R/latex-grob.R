@@ -62,7 +62,10 @@
 #' * `fontfamily`: the font of text, such as `"serif"` or the name of any
 #'   installed font. Math uses `math_font`. Bold and italic come from
 #'   `\textbf{}` and `\textit{}`, not from `fontface`.
-#' * `fontsize`, `cex`: the size is `fontsize * cex` points (default 20).
+#' * `fontsize`, `cex`: the size is `fontsize * cex` points (default 20). A
+#'   length in a TeX unit (`pt`, `bp`, `cm`, `mm`, `in`) is the one of a
+#'   LaTeX page set at 10pt and magnified to that size, so `\rule{2cm}{1pt}`
+#'   and `\includegraphics[width=2cm]{fig.png}` double when the size does.
 #' * `lineheight`: line spacing (default 1.2).
 #'
 #' ## Errors
@@ -76,15 +79,18 @@
 #'
 #' LaTeX from a document can be pasted as it is: the output of
 #' `knitr::kable()` or `xtable`, a `table` float, or a paper's body with
-#' `input_mode = "document"`. The preamble, `\maketitle` and `\label` draw
-#' nothing, and `\caption` is drawn where it is written. `\ref` and
-#' `\pageref` draw `??`, `\eqref` draws `(??)` and `\cite` draws `[?]`,
-#' with a warning. A footnote is set where it is written, and equations
-#' are not numbered.
+#' `input_mode = "document"` (see `vignette("documents")`). The preamble
+#' and `\label` draw nothing, `\maketitle` sets the title block, and
+#' `\caption` is drawn where it is written. Equations are numbered, and
+#' `\ref`, `\eqref` and `\cref` refer to them. `\cite` draws the number of
+#' its `\bibitem`. A `\ref`, `\eqref` or `\cite` that names nothing in the
+#' text draws `??`, `(??)` or `[?]`, with a warning, and `\pageref` draws
+#' `??`. A footnote is set after the body of a document, and where it is
+#' written in a label.
 #'
-#' Not supported: `\tag`, `\verb`, `\textsc`, switches such as `\bfseries`
-#' and `\itshape` (use `\textbf{}` and `\textit{}`, or `\bf` and `\it`),
-#' the `description` list, theorem environments and TikZ.
+#' A document is one piece with no pages, and a float is set where it is
+#' written. TikZ is drawn for `tikzpicture` and `tikzcd`, not all of it:
+#' see `vignette("getting-started")`.
 #'
 #' ## Images
 #'
